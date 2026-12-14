@@ -213,6 +213,62 @@ pub struct Validated {
     pub dropped: Vec<Dropped>,
 }
 
+impl Event {
+    /// The string GitHub expects in the `event` field.
+    pub fn as_wire(self) -> &'static str {
+        match self {
+            Event::Comment => "COMMENT",
+            Event::RequestChanges => "REQUEST_CHANGES",
+            Event::Approve => "APPROVE",
+        }
+    }
+}
+
+impl Side {
+    pub fn as_wire(self) -> &'static str {
+        match self {
+            Side::Left => "LEFT",
+            Side::Right => "RIGHT",
+        }
+    }
+}
+
+/// Builds the wire payload. The body is the summary, then an "Other notes"
+/// section when there are extra notes. Dropped items never appear in it.
+pub fn build_payload(
+    validated: &Validated,
+    event: Event,
+    head_sha: &str,
+    summary: &str,
+) -> crate::github::api::ReviewPayload {
+    use crate::github::api::{ReviewCommentWire, ReviewPayload};
+    let mut body = summary.to_string();
+    if !validated.extra_notes.is_empty() {
+        body.push_str("\n\n## Other notes\n");
+        for n in &validated.extra_notes {
+            body.push_str("- ");
+            body.push_str(n);
+            body.push('\n');
+        }
+        body.truncate(body.trim_end().len());
+    }
+    ReviewPayload {
+        commit_id: head_sha.to_string(),
+        event: event.as_wire().to_string(),
+        body,
+        comments: validated
+            .payload_comments
+            .iter()
+            .map(|c| ReviewCommentWire {
+                path: c.path.clone(),
+                line: c.line,
+                side: c.side.as_wire().to_string(),
+                body: c.body.clone(),
+            })
+            .collect(),
+    }
+}
+
 pub fn validate(out: &ReviewOutput, ctx: &ValidationContext) -> Result<Validated, ReviewError> {
     if out.event == Event::Approve && !ctx.allow_approve {
         return Err(ReviewError::ApproveNotAllowed);

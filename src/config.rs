@@ -43,6 +43,8 @@ pub struct HostProfile {
     pub ca_bundle: Option<PathBuf>,
     pub installation_id: Option<u64>,
     pub allow_approve: bool,
+    /// Slug of the GitHub App; its bot user is `<slug>[bot]`. Required to post.
+    pub app_slug: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +70,7 @@ struct RawHost {
     installation_id: Option<u64>,
     #[serde(default = "default_true")]
     allow_approve: bool,
+    app_slug: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -140,6 +143,7 @@ impl Config {
                     ca_bundle: h.ca_bundle,
                     installation_id: h.installation_id,
                     allow_approve: h.allow_approve,
+                    app_slug: h.app_slug,
                 },
             );
         }
@@ -311,5 +315,14 @@ mod tests {
             cfg.hosts["h"].api_base_url.as_str(),
             "https://api.tenant.ghe.com/"
         );
+    }
+
+    #[test]
+    fn app_slug_is_optional_on_load() {
+        let cfg = Config::parse(&one_host("https://api.github.com"), Path::new("t.toml")).unwrap();
+        assert_eq!(cfg.hosts["h"].app_slug, None);
+        let src = format!("{}app_slug = \"my-app\"\n", one_host("https://api.github.com"));
+        let cfg = Config::parse(&src, Path::new("t.toml")).unwrap();
+        assert_eq!(cfg.hosts["h"].app_slug.as_deref(), Some("my-app"));
     }
 }
