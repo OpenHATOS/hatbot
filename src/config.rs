@@ -77,8 +77,10 @@ fn default_true() -> bool {
 fn normalise_api_url(raw: &str) -> Result<Url, url::ParseError> {
     let mut url = Url::parse(raw.trim_end_matches('/'))?;
     let path = url.path().trim_end_matches('/').to_string();
-    let is_github_com = url.host_str() == Some("api.github.com");
-    let new_path = if is_github_com || path.ends_with("/api/v3") {
+    let is_api_host = url.host_str().is_some_and(|h| {
+        h == "api.github.com" || (h.starts_with("api.") && h.ends_with(".ghe.com"))
+    });
+    let new_path = if is_api_host || path.ends_with("/api/v3") {
         path
     } else {
         format!("{path}/api/v3")
@@ -97,7 +99,7 @@ impl Config {
         if let Some(p) = env.filter(|p| !p.is_empty()) {
             return Some(PathBuf::from(p));
         }
-        directories::ProjectDirs::from("", "", "hatbot").map(|d| d.config_dir().join("config.toml"))
+        directories::BaseDirs::new().map(|d| d.home_dir().join(".config/hatbot/config.toml"))
     }
 
     pub fn load(path: &Path) -> Result<Config, ConfigError> {
@@ -198,7 +200,10 @@ mod tests {
     #[test]
     fn github_com_api_url_is_not_given_api_v3() {
         let cfg = Config::parse(&one_host("https://api.github.com"), Path::new("t.toml")).unwrap();
-        assert_eq!(cfg.hosts["h"].api_base_url.as_str(), "https://api.github.com/");
+        assert_eq!(
+            cfg.hosts["h"].api_base_url.as_str(),
+            "https://api.github.com/"
+        );
     }
 
     #[test]
@@ -247,7 +252,10 @@ mod tests {
 
     #[test]
     fn default_host_naming_missing_profile_is_unknown_host() {
-        let src = format!("default_host = \"gone\"\n{}", one_host("https://api.github.com"));
+        let src = format!(
+            "default_host = \"gone\"\n{}",
+            one_host("https://api.github.com")
+        );
         let cfg = Config::parse(&src, Path::new("t.toml")).unwrap();
         assert!(matches!(cfg.resolve_host(None), Err(ConfigError::UnknownHost(h)) if h == "gone"));
     }
@@ -281,5 +289,27 @@ mod tests {
     fn env_var_overrides_default_path() {
         let p = Config::path_from(Some("/x/y.toml".into()));
         assert_eq!(p, Some(PathBuf::from("/x/y.toml")));
+    }
+
+    #[test]
+    fn default_path_is_dot_config_under_home() {
+        let home = directories::BaseDirs::new()
+            .unwrap()
+            .home_dir()
+            .to_path_buf();
+        assert_eq!(
+            Config::path_from(None),
+            Some(home.join(".config/hatbot/config.toml"))
+        );
+    }
+
+    #[test]
+    fn ghec_data_residency_url_is_not_given_api_v3() {
+        let cfg =
+            Config::parse(&one_host("https://api.tenant.ghe.com"), Path::new("t.toml")).unwrap();
+        assert_eq!(
+            cfg.hosts["h"].api_base_url.as_str(),
+            "https://api.tenant.ghe.com/"
+        );
     }
 }
