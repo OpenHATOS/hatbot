@@ -371,6 +371,13 @@ impl Store {
             .is_some())
     }
 
+    /// Stored error text of a run, if any.
+    pub fn run_error(&self, id: i64) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT error FROM runs WHERE id = ?1", [id], |r| r.get(0))?)
+    }
+
     /// Current status string of a run.
     pub fn run_status(&self, id: i64) -> Result<String> {
         Ok(self

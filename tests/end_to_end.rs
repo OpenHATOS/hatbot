@@ -472,3 +472,59 @@ async fn posted_run_makes_second_non_forced_run_skip() {
     assert!(matches!(b, PostOutcome::SkippedDuplicate { .. }), "{b:?}");
     assert_eq!(posts_to_reviews(&env).await, 1);
 }
+
+#[tokio::test]
+async fn token_never_appears_in_error_chain_or_db_after_it_is_minted() {
+    // The stage fails (no review.json) after the installation token was exchanged.
+    let env = setup(DIFF.into(), None, true).await;
+    let store = Store::open_in_memory().unwrap();
+    let err = run_review_in(
+        &args(Trust::Untrusted, true),
+        &env.cfg,
+        &store,
+        &env.hc,
+        &env.dirs,
+    )
+    .await
+    .unwrap_err();
+    let minted = env
+        .server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .any(|r| r.url.path() == "/app/installations/55/access_tokens");
+    assert!(
+        minted,
+        "the token must have been minted for this test to mean anything"
+    );
+    let stored = store.run_error(1).unwrap().expect("error stored");
+    assert!(!err.chain().contains("ghs_secret"), "{}", err.chain());
+    assert!(!format!("{err:?}").contains("ghs_secret"));
+    assert!(!stored.contains("ghs_secret"), "{stored}");
+}
+
+#[tokio::test]
+async fn quoted_review_values_are_not_stored_in_the_error_column() {
+    let bad = r#"{"event":"SECRET-QUOTED-VALUE","summary":"s"}"#;
+    let env = setup(DIFF.into(), Some(bad), true).await;
+    let store = Store::open_in_memory().unwrap();
+    let err = run_review_in(
+        &args(Trust::Untrusted, true),
+        &env.cfg,
+        &store,
+        &env.hc,
+        &env.dirs,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, RunError::Review(_)), "{err}");
+    let stored = store.run_error(1).unwrap().expect("error stored");
+    assert_eq!(status_of(&store, 1), "failed");
+    assert!(!stored.contains("SECRET-QUOTED-VALUE"), "{stored}");
+    assert!(
+        !err.chain().contains("SECRET-QUOTED-VALUE"),
+        "{}",
+        err.chain()
+    );
+}

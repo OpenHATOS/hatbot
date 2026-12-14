@@ -242,19 +242,23 @@ pub async fn run_review_in(
     let (validated, out) = match prepared {
         Ok(Step::Review(v, o)) => (v, o),
         Ok(Step::Skip(outcome)) => {
-            st(
+            return match st(
                 "mark skipped",
                 store.set_run_status(run.id, RunStatus::SkippedDuplicate, None),
-            )?;
-            return Ok(outcome);
+            ) {
+                Ok(()) => Ok(outcome),
+                Err(e) => Err(fail(store, &run, &rd, worktree_exists, e)),
+            };
         }
         Err(e) => return Err(fail(store, &run, &rd, worktree_exists, e)),
     };
 
-    st(
+    if let Err(e) = st(
         "mark reviewed",
         store.set_run_status(run.id, RunStatus::Reviewed, None),
-    )?;
+    ) {
+        return Err(fail(store, &run, &rd, worktree_exists, e));
+    }
     let result = publish(
         &client,
         store,
@@ -297,7 +301,9 @@ fn fail(
     worktree_exists: bool,
     e: RunError,
 ) -> RunError {
-    let _ = store.set_run_status(run.id, RunStatus::Failed, Some(&e.chain()));
+    // Only the step-level message is persisted; causes may carry text from outside
+    // (GitHub, hc, the model) and stay out of the database.
+    let _ = store.set_run_status(run.id, RunStatus::Failed, Some(&e.to_string()));
     if worktree_exists {
         eprintln!("worktree kept at {}", rd.worktree().display());
     }
@@ -517,13 +523,15 @@ async fn prepare_and_review(
         allow_approve: profile.allow_approve,
         posted_hashes: &posted,
     };
-    let validated = validate(&out, &vctx).map_err(RunError::Review)?;
+    let validated = validate(&out, &vctx);
+    // A store failure inside the closure outranks whatever validate made of it.
     if let Some(source) = store_err.into_inner() {
         return Err(RunError::Store {
             step: "check posted comments",
             source,
         });
     }
+    let validated = validated.map_err(RunError::Review)?;
     Ok(Step::Review(validated, out))
 }
 
