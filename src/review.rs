@@ -67,8 +67,12 @@ pub struct ReviewOutput {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ReviewError {
-    #[error("review output is not valid: {0}")]
-    Parse(String),
+    #[error("review output is invalid: {detail}")]
+    Parse {
+        detail: String,
+        #[source]
+        source: serde_json::Error,
+    },
     #[error("event APPROVE is not allowed for this host")]
     ApproveNotAllowed,
     #[error("event REQUEST_CHANGES needs at least one comment or a non-empty summary naming the blocking issue")]
@@ -79,7 +83,16 @@ impl ReviewOutput {
     /// Parse `review.json`. Missing `event`, `summary`, or a comment's
     /// `path`, `line`, or `body` is an error.
     pub fn parse(json: &str) -> Result<Self, ReviewError> {
-        serde_json::from_str(json).map_err(|e| ReviewError::Parse(e.to_string()))
+        serde_json::from_str(json).map_err(|e| {
+            // serde can echo offending values, so only name a missing field
+            // or the position; the full error stays in the source chain.
+            let msg = e.to_string();
+            let detail = match msg.strip_prefix("missing field `").and_then(|r| r.split_once('`')) {
+                Some((field, _)) => format!("missing field `{field}`"),
+                None => format!("malformed JSON or wrong field type or value (line {}, column {})", e.line(), e.column()),
+            };
+            ReviewError::Parse { detail, source: e }
+        })
     }
 }
 
@@ -204,9 +217,6 @@ pub fn validate(out: &ReviewOutput, ctx: &ValidationContext) -> Result<Validated
     if out.event == Event::Approve && !ctx.allow_approve {
         return Err(ReviewError::ApproveNotAllowed);
     }
-    if out.event == Event::RequestChanges && out.comments.is_empty() && out.summary.trim().is_empty() {
-        return Err(ReviewError::RequestChangesEmpty);
-    }
 
     // Threads indexed by path. A thread with no line (outdated) matches any
     // comment on its path: conservative, it prevents re-raising.
@@ -238,6 +248,9 @@ pub fn validate(out: &ReviewOutput, ctx: &ValidationContext) -> Result<Validated
         } else {
             v.payload_comments.push(c.clone());
         }
+    }
+    if out.event == Event::RequestChanges && v.payload_comments.is_empty() && out.summary.trim().is_empty() {
+        return Err(ReviewError::RequestChangesEmpty);
     }
     Ok(v)
 }
@@ -329,6 +342,27 @@ mod tests {
         let v = validate(&o, &ValidationContext { diff_lines: DiffIndex::from_patch(DIFF), threads: &[], allow_approve: false, posted_hashes: &yes }).unwrap();
         assert!(v.payload_comments.is_empty());
         assert_eq!(v.dropped[0].reason, DropReason::AlreadyDiscussed);
+    }
+
+    #[test]
+    fn request_changes_with_every_comment_dropped_and_empty_summary_fails() {
+        let o = out(Event::RequestChanges, "", vec![c("src/x.rs", 41)]);
+        let r = run(&o, DIFF, &[thread("src/x.rs", Some(41), false)], false);
+        assert!(matches!(r, Err(ReviewError::RequestChangesEmpty)));
+        // A non-empty summary still passes after filtering.
+        let o = out(Event::RequestChanges, "blocking: x", vec![c("src/x.rs", 41)]);
+        assert!(run(&o, DIFF, &[thread("src/x.rs", Some(41), false)], false).is_ok());
+    }
+
+    #[test]
+    fn parse_error_does_not_echo_values() {
+        let e = ReviewOutput::parse(r#"{"event":"COMMENT","summary":"s","comments":[{"path":"a","line":"SECRET-VALUE","body":"b"}]}"#).unwrap_err();
+        assert!(!e.to_string().contains("SECRET-VALUE"));
+        assert!(std::error::Error::source(&e).is_some());
+        let e = ReviewOutput::parse(r#"{"event":"SECRET-EVENT","summary":"s"}"#).unwrap_err();
+        assert!(!e.to_string().contains("SECRET-EVENT"));
+        let e = ReviewOutput::parse(r#"{"event":"COMMENT"}"#).unwrap_err();
+        assert!(e.to_string().contains("summary"));
     }
 
     #[test]
