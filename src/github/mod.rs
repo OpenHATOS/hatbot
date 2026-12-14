@@ -6,7 +6,7 @@ use std::fmt;
 
 use url::Url;
 
-pub use api::{ChangedFile, GithubError, PullInfo, ReviewCommentWire, ReviewInfo, ReviewPayload};
+pub use api::{ChangedFile, GithubError, IssueComment, PullInfo, ReviewCommentWire, ReviewInfo, ReviewPayload};
 pub use graphql::ThreadInfo;
 
 /// A GitHub REST and GraphQL client bound to one installation token.

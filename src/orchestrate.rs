@@ -185,9 +185,15 @@ pub async fn run_review_in(
         .await
         .map_err(auth_err("look up installation"))?,
     };
-    let token = auth::installation_token(&http, &profile.api_base_url, &jwt, installation_id, &target.repo)
-        .await
-        .map_err(auth_err("exchange installation token"))?;
+    let token = auth::installation_token(
+        &http,
+        &profile.api_base_url,
+        &jwt,
+        installation_id,
+        &target.repo,
+    )
+    .await
+    .map_err(auth_err("exchange installation token"))?;
     let client = GithubClient::new(http, profile.api_base_url.clone(), token.expose());
 
     if st(
@@ -354,6 +360,7 @@ async fn prepare_and_review(
         });
     }
     let reviews = gh("fetch reviews", client.reviews(target).await)?;
+    let issue_comments = gh("fetch issue comments", client.issue_comments(target).await)?;
     let threads = gh("fetch review threads", client.review_threads(target).await)?;
     let bot_user_id = gh(
         "look up bot user",
@@ -392,6 +399,7 @@ async fn prepare_and_review(
         files,
         reviews,
         threads: threads.clone(),
+        issue_comments,
         bot_user_id,
     };
     let rde = |step| move |source| RunError::RunDir { step, source };
@@ -540,6 +548,9 @@ async fn prepare_and_review(
         });
     }
     let validated = validated.map_err(RunError::Review)?;
+    // Audit trail: dropped items go to the run directory, never to the database.
+    rd.write_dropped(&validated.dropped)
+        .map_err(rde("write dropped"))?;
     Ok(Step::Review(validated, out))
 }
 

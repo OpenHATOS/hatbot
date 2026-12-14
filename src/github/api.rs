@@ -50,6 +50,24 @@ pub struct ChangedFile {
     pub patch: Option<String>,
 }
 
+/// A top-level conversation comment on the PR (not an inline review comment).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueComment {
+    pub id: u64,
+    pub user_login: String,
+    pub user_type: String,
+    pub body: String,
+    pub html_url: String,
+}
+
+#[derive(Deserialize)]
+struct RawIssueComment {
+    id: u64,
+    user: Option<RawUser>,
+    body: Option<String>,
+    html_url: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewInfo {
     pub id: u64,
@@ -284,6 +302,36 @@ impl GithubClient {
             Err(GithubError::Status { code, .. }) if code == StatusCode::NOT_FOUND.as_u16() => Ok(None),
             Err(e) => Err(e),
         }
+    }
+
+    pub async fn issue_comments(&self, t: &Target) -> Result<Vec<IssueComment>> {
+        let number = t.number.to_string();
+        let mut url = self.rest_url(&[
+            "repos",
+            t.owner.as_str(),
+            t.repo.as_str(),
+            "issues",
+            number.as_str(),
+            "comments",
+        ])?;
+        url.query_pairs_mut().append_pair("per_page", "100");
+        let raw: Vec<RawIssueComment> = self.paged(url).await?;
+        Ok(raw
+            .into_iter()
+            .map(|c| {
+                let (login, kind) = match c.user {
+                    Some(u) => (u.login.unwrap_or_default(), u.kind.unwrap_or_default()),
+                    None => (String::new(), String::new()),
+                };
+                IssueComment {
+                    id: c.id,
+                    user_login: login,
+                    user_type: kind,
+                    body: c.body.unwrap_or_default(),
+                    html_url: c.html_url.unwrap_or_default(),
+                }
+            })
+            .collect())
     }
 
     pub async fn reviews(&self, t: &Target) -> Result<Vec<ReviewInfo>> {

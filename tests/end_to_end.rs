@@ -195,6 +195,14 @@ async fn mock_github(server: &MockServer, sha: &str, diff: String, _n: usize) {
         .mount(server)
         .await;
     Mock::given(method("GET"))
+        .and(path("/repos/acme/app/issues/7/comments"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"id": 1, "body": "ISSUE-COMMENT-TEXT", "html_url": "https://x/c/1",
+             "user": {"login": "octo", "id": 5, "type": "User"}}
+        ])))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
         .and(path("/users/app[bot]"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": 4242})))
         .mount(server)
@@ -558,5 +566,51 @@ async fn startup_sweep_marks_older_running_rows_interrupted() {
     assert_eq!(
         store.run_error(old).unwrap().as_deref(),
         Some("interrupted")
+    );
+}
+
+#[tokio::test]
+async fn issue_comments_reach_context_json() {
+    let env = setup(DIFF.into(), Some(REVIEW_JSON), true).await;
+    let store = Store::open_in_memory().unwrap();
+    run_review_in(
+        &args(Trust::Untrusted, true),
+        &env.cfg,
+        &store,
+        &env.hc,
+        &env.dirs,
+    )
+    .await
+    .unwrap();
+    let v: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(run_dir_of(&env).join("context.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(v["issue_comments"][0]["body"], "ISSUE-COMMENT-TEXT");
+}
+
+#[tokio::test]
+async fn dropped_items_go_to_dropped_json_and_not_the_database() {
+    let review = r#"{"event":"COMMENT","summary":"fine","comments":[],"dropped":[{"finding":"SECRET-DROP-TEXT","reason":"low confidence"}]}"#;
+    let env = setup(DIFF.into(), Some(review), true).await;
+    let db = env.root.join("h.db");
+    let store = Store::open(&db).unwrap();
+    run_review_in(
+        &args(Trust::Untrusted, true),
+        &env.cfg,
+        &store,
+        &env.hc,
+        &env.dirs,
+    )
+    .await
+    .unwrap();
+    let dropped = std::fs::read_to_string(run_dir_of(&env).join("dropped.json")).unwrap();
+    assert!(dropped.contains("SECRET-DROP-TEXT"), "{dropped}");
+    drop(store);
+    let raw = std::fs::read(&db).unwrap();
+    let needle = b"SECRET-DROP-TEXT";
+    assert!(
+        !raw.windows(needle.len()).any(|w| w == needle),
+        "drop text leaked into the database"
     );
 }

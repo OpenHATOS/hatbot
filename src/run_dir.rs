@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::cli::Trust;
-use crate::github::api::{ChangedFile, PullInfo, ReviewInfo};
+use crate::github::api::{ChangedFile, IssueComment, PullInfo, ReviewInfo};
 use crate::github::graphql::ThreadInfo;
 
 /// Patches larger than this are left out of the context and flagged `truncated`.
@@ -33,6 +33,7 @@ pub struct Context {
     pub files: Vec<ChangedFile>,
     pub reviews: Vec<ReviewInfo>,
     pub threads: Vec<ThreadInfo>,
+    pub issue_comments: Vec<IssueComment>,
     pub bot_user_id: u64,
 }
 
@@ -80,11 +81,21 @@ struct ThreadWire {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+struct IssueCommentWire {
+    id: u64,
+    user_login: String,
+    user_type: String,
+    body: String,
+    html_url: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 struct ContextWire {
     pr: PrWire,
     files: Vec<FileWire>,
     reviews: Vec<ReviewWire>,
     threads: Vec<ThreadWire>,
+    issue_comments: Vec<IssueCommentWire>,
     bot_user_id: u64,
 }
 
@@ -137,6 +148,17 @@ impl From<&Context> for ContextWire {
                     is_resolved: t.is_resolved,
                     is_outdated: t.is_outdated,
                     comments: t.comments.clone(),
+                })
+                .collect(),
+            issue_comments: c
+                .issue_comments
+                .iter()
+                .map(|i| IssueCommentWire {
+                    id: i.id,
+                    user_login: i.user_login.clone(),
+                    user_type: i.user_type.clone(),
+                    body: i.body.clone(),
+                    html_url: i.html_url.clone(),
                 })
                 .collect(),
             bot_user_id: c.bot_user_id,
@@ -271,6 +293,11 @@ impl RunDir {
         self.put("context.json", &json)
     }
 
+    pub fn write_dropped(&self, dropped: &[crate::review::Dropped]) -> Result<()> {
+        let json = serde_json::to_vec_pretty(dropped)?;
+        self.put("dropped.json", &json)
+    }
+
     pub fn write_diff(&self, diff: &str) -> Result<()> {
         self.put("diff.patch", diff.as_bytes())
     }
@@ -317,6 +344,13 @@ mod tests {
             files,
             reviews: vec![],
             threads,
+            issue_comments: vec![IssueComment {
+                id: 1,
+                user_login: "octo".into(),
+                user_type: "User".into(),
+                body: "please check x".into(),
+                html_url: "https://x/c/1".into(),
+            }],
             bot_user_id: 42,
         }
     }
@@ -342,6 +376,8 @@ mod tests {
         assert_eq!(v["threads"][0]["is_resolved"], true);
         assert_eq!(v["threads"][0]["path"], "a.rs");
         assert_eq!(v["bot_user_id"], 42);
+        assert_eq!(v["issue_comments"][0]["body"], "please check x");
+        assert_eq!(v["issue_comments"][0]["user_login"], "octo");
         let s = std::fs::read_to_string(run.root.join("context.json")).unwrap();
         for needle in ["ghs_", "BEGIN", "token", "PRIVATE KEY"] {
             assert!(!s.contains(needle), "context leaked {needle}");

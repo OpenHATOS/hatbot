@@ -403,3 +403,29 @@ async fn repeating_graphql_cursor_is_an_error_and_bounded() {
     let err = client(&format!("{}/", server.uri())).review_threads(&target()).await.unwrap_err();
     assert!(matches!(&err, GithubError::Malformed(m) if m.contains("repeat")), "{err:?}");
 }
+
+#[tokio::test]
+async fn issue_comments_follow_pagination() {
+    let server = MockServer::start().await;
+    let next = format!("<{}/repos/acme/app/issues/7/comments?page=2>; rel=\"next\"", server.uri());
+    let comment = |id: u64, body: &str| json!({"id": id, "body": body, "html_url": format!("https://x/c/{id}"),
+        "user": {"login": "octo", "id": 5, "type": "User"}});
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/issues/7/comments"))
+        .and(query_param("page", "2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([comment(2, "second")])))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/issues/7/comments"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Link", next.as_str())
+                .set_body_json(json!([comment(1, "first")])),
+        )
+        .mount(&server)
+        .await;
+    let cs = client(&format!("{}/", server.uri())).issue_comments(&target()).await.unwrap();
+    assert_eq!(cs.iter().map(|c| c.body.as_str()).collect::<Vec<_>>(), ["first", "second"]);
+    assert_eq!((cs[0].user_login.as_str(), cs[0].user_type.as_str()), ("octo", "User"));
+}
