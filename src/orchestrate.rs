@@ -185,7 +185,7 @@ pub async fn run_review_in(
         .await
         .map_err(auth_err("look up installation"))?,
     };
-    let token = auth::installation_token(&http, &profile.api_base_url, &jwt, installation_id)
+    let token = auth::installation_token(&http, &profile.api_base_url, &jwt, installation_id, &target.repo)
         .await
         .map_err(auth_err("exchange installation token"))?;
     let client = GithubClient::new(http, profile.api_base_url.clone(), token.expose());

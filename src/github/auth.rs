@@ -117,6 +117,7 @@ pub async fn installation_token(
     api_base: &Url,
     jwt: &str,
     installation_id: u64,
+    repo: &str,
 ) -> Result<InstallationToken, AuthError> {
     #[derive(Deserialize)]
     struct Resp {
@@ -125,7 +126,12 @@ pub async fn installation_token(
     let url = api_base.join(&format!(
         "app/installations/{installation_id}/access_tokens"
     ))?;
-    let resp: Resp = send(request(http, reqwest::Method::POST, url, jwt))
+    // Scope the token to this one repository and the permissions a review needs.
+    let body = serde_json::json!({
+        "repositories": [repo],
+        "permissions": {"pull_requests": "write", "contents": "read", "metadata": "read"},
+    });
+    let resp: Resp = send(request(http, reqwest::Method::POST, url, jwt).json(&body))
         .await?
         .json()
         .await?;
@@ -208,6 +214,10 @@ mod tests {
             .and(path("/app/installations/55/access_tokens"))
             .and(header("authorization", "Bearer the.jwt"))
             .and(header("x-github-api-version", "2022-11-28"))
+            .and(wiremock::matchers::body_json(serde_json::json!({
+                "repositories": ["app"],
+                "permissions": {"pull_requests": "write", "contents": "read", "metadata": "read"}
+            })))
             .respond_with(
                 ResponseTemplate::new(201).set_body_json(serde_json::json!({"token": "ghs_x"})),
             )
@@ -215,7 +225,7 @@ mod tests {
             .mount(&server)
             .await;
         let base = Url::parse(&format!("{}/", server.uri())).unwrap();
-        let t = installation_token(&reqwest::Client::new(), &base, "the.jwt", 55)
+        let t = installation_token(&reqwest::Client::new(), &base, "the.jwt", 55, "app")
             .await
             .unwrap();
         assert_eq!(t.expose(), "ghs_x");

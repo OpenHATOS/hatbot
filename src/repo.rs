@@ -96,6 +96,9 @@ impl RepoCache {
             }
         }
         let args = vec![
+            // No credential helper may see or supply credentials; the header carries them.
+            "-c".to_string(),
+            "credential.helper=".into(),
             "-C".to_string(),
             path_str(&bare),
             "fetch".into(),
@@ -115,7 +118,12 @@ impl RepoCache {
                 source,
             })?;
         }
+        // Create the checkout directory owner-only first; git accepts an empty existing one.
+        create_private_dir(dest)?;
         let args = vec![
+            // Repo hooks must not run, and LFS filters must not fetch anything.
+            "-c".to_string(),
+            "core.hooksPath=/dev/null".into(),
             "-C".to_string(),
             path_str(bare),
             "worktree".into(),
@@ -125,7 +133,11 @@ impl RepoCache {
             path_str(dest),
             sha.to_string(),
         ];
-        run_git(&args, &[], &[])
+        run_git(
+            &args,
+            &[],
+            &[("GIT_LFS_SKIP_SMUDGE".to_string(), "1".to_string())],
+        )
     }
 
     pub fn remove_worktree(bare: &Path, dest: &Path) -> Result<()> {
@@ -151,6 +163,17 @@ impl RepoCache {
             other => other,
         }
     }
+}
+
+fn create_private_dir(path: &Path) -> Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(path)
+        .map_err(|source| RepoError::Io {
+            path: path.to_path_buf(),
+            source,
+        })
 }
 
 fn path_str(p: &Path) -> String {

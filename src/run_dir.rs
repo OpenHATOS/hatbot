@@ -226,11 +226,16 @@ impl RunDir {
     }
 
     pub fn create(base: &Path, run_id: &str) -> Result<RunDir> {
+        use std::os::unix::fs::DirBuilderExt;
         let root = base.join(run_id);
-        std::fs::create_dir_all(&root).map_err(|source| RunDirError::Io {
-            path: root.clone(),
-            source,
-        })?;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&root)
+            .map_err(|source| RunDirError::Io {
+                path: root.clone(),
+                source,
+            })?;
         Ok(RunDir { root })
     }
 
@@ -249,7 +254,16 @@ impl RunDir {
 
     fn put(&self, name: &str, data: &[u8]) -> Result<()> {
         let path = self.root.join(name);
-        std::fs::write(&path, data).map_err(|source| RunDirError::Io { path, source })
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&path)
+            .and_then(|mut f| f.write_all(data))
+            .map_err(|source| RunDirError::Io { path, source })
     }
 
     pub fn write_context(&self, ctx: &Context) -> Result<()> {
@@ -331,6 +345,22 @@ mod tests {
         let s = std::fs::read_to_string(run.root.join("context.json")).unwrap();
         for needle in ["ghs_", "BEGIN", "token", "PRIVATE KEY"] {
             assert!(!s.contains(needle), "context leaked {needle}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_dir_is_0700_and_files_are_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let run = RunDir::create(tmp.path(), "perm").unwrap();
+        run.write_diff("d").unwrap();
+        run.write_prompts(Trust::Untrusted).unwrap();
+        run.write_context(&ctx(vec![], vec![])).unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&run.root), 0o700);
+        for f in ["diff.patch", "finder.prompt.md", "reviewer.prompt.md", "context.json"] {
+            assert_eq!(mode(&run.root.join(f)), 0o600, "{f}");
         }
     }
 

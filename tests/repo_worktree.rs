@@ -196,3 +196,24 @@ fn remove_worktree_prunes_when_directory_already_gone() {
     let list = git(&bare, &["worktree", "list", "--porcelain"]);
     assert_eq!(list.matches("worktree ").count(), 1, "{list}");
 }
+
+#[cfg(unix)]
+#[test]
+fn worktree_dir_is_0700_and_repo_hooks_do_not_run() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let (remote, sha) = make_remote(tmp.path());
+    let cache = RepoCache::new(tmp.path().join("cache"));
+    fetch(&cache, &remote, None);
+    let bare = cache.bare_path("h.example", "o", "r");
+    let marker = tmp.path().join("hook-ran");
+    let hook = bare.join("hooks/post-checkout");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let dest = tmp.path().join("run").join("worktree");
+    RepoCache::add_worktree(&bare, &sha, &dest).unwrap();
+    assert!(!marker.exists(), "post-checkout hook must not run");
+    let mode = std::fs::metadata(&dest).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700);
+}
