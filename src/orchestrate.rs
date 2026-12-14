@@ -154,6 +154,9 @@ pub async fn run_review_in(
     hc: &Path,
     dirs: &Dirs,
 ) -> Result<PostOutcome, RunError> {
+    // Rows left `running` by a killed process are interrupted runs.
+    st("sweep interrupted runs", store.sweep_interrupted())?;
+
     // 1. Target and host.
     let target: Target = args.target.parse().map_err(RunError::Target)?;
     let (host, profile) = cfg
@@ -303,7 +306,9 @@ fn fail(
 ) -> RunError {
     // Only the step-level message is persisted; causes may carry text from outside
     // (GitHub, hc, the model) and stay out of the database.
-    let _ = store.set_run_status(run.id, RunStatus::Failed, Some(&e.to_string()));
+    if let Err(w) = store.set_run_status(run.id, RunStatus::Failed, Some(&e.to_string())) {
+        eprintln!("warning: could not mark run {} failed: {w}", run.id);
+    }
     if worktree_exists {
         eprintln!("worktree kept at {}", rd.worktree().display());
     }

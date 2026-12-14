@@ -75,6 +75,8 @@ pub enum ReviewError {
     },
     #[error("event APPROVE is not allowed for this host")]
     ApproveNotAllowed,
+    #[error("review summary is empty; every review needs a non-empty summary")]
+    EmptySummary,
     #[error("event REQUEST_CHANGES needs at least one comment or a non-empty summary naming the blocking issue")]
     RequestChangesEmpty,
 }
@@ -270,6 +272,9 @@ pub fn build_payload(
 }
 
 pub fn validate(out: &ReviewOutput, ctx: &ValidationContext) -> Result<Validated, ReviewError> {
+    if out.summary.trim().is_empty() {
+        return Err(ReviewError::EmptySummary);
+    }
     if out.event == Event::Approve && !ctx.allow_approve {
         return Err(ReviewError::ApproveNotAllowed);
     }
@@ -350,9 +355,22 @@ mod tests {
     #[test]
     fn request_changes_needs_a_comment_or_blocking_summary() {
         let o = out(Event::RequestChanges, "  ", vec![]);
-        assert!(matches!(run(&o, DIFF, &[], true), Err(ReviewError::RequestChangesEmpty)));
+        assert!(matches!(run(&o, DIFF, &[], true), Err(ReviewError::EmptySummary)));
         assert!(run(&out(Event::RequestChanges, "blocking: x", vec![]), DIFF, &[], true).is_ok());
-        assert!(run(&out(Event::RequestChanges, "", vec![c("src/x.rs", 41)]), DIFF, &[], true).is_ok());
+        assert!(run(&out(Event::RequestChanges, "needs a fix", vec![c("src/x.rs", 41)]), DIFF, &[], true).is_ok());
+    }
+
+    #[test]
+    fn empty_or_blank_summary_is_rejected_for_every_event() {
+        for event in [Event::Comment, Event::RequestChanges, Event::Approve] {
+            for summary in ["", "  \n\t"] {
+                let o = out(event, summary, vec![c("src/x.rs", 41)]);
+                assert!(
+                    matches!(run(&o, DIFF, &[], true), Err(ReviewError::EmptySummary)),
+                    "{event:?} {summary:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -404,7 +422,7 @@ mod tests {
     fn request_changes_with_every_comment_dropped_and_empty_summary_fails() {
         let o = out(Event::RequestChanges, "", vec![c("src/x.rs", 41)]);
         let r = run(&o, DIFF, &[thread("src/x.rs", Some(41), false)], false);
-        assert!(matches!(r, Err(ReviewError::RequestChangesEmpty)));
+        assert!(matches!(r, Err(ReviewError::EmptySummary)));
         // A non-empty summary still passes after filtering.
         let o = out(Event::RequestChanges, "blocking: x", vec![c("src/x.rs", 41)]);
         assert!(run(&o, DIFF, &[thread("src/x.rs", Some(41), false)], false).is_ok());

@@ -290,6 +290,34 @@ impl Store {
         Ok(())
     }
 
+    /// Record a posted review and its comment hashes in one transaction.
+    pub fn record_posted(
+        &self,
+        run_id: i64,
+        review_id: u64,
+        url: &str,
+        event: &str,
+        comments: &[(CommentKey, String)],
+    ) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        self.record_posted_review(run_id, review_id, url, event, comments.len() as u32)?;
+        for (key, hash) in comments {
+            self.record_posted_comment(run_id, key, hash)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Mark every `running` row `failed` with the error "interrupted". Called before a new
+    /// run starts, so rows left by a killed process do not stay `running` forever.
+    pub fn sweep_interrupted(&self) -> Result<usize> {
+        Ok(self.conn.execute(
+            "UPDATE runs SET status = 'failed', error = 'interrupted', finished_at = ?1
+             WHERE status = 'running'",
+            [now()],
+        )?)
+    }
+
     pub fn posted_comment_exists(&self, key: &CommentKey, body_sha256: &str) -> Result<bool> {
         let found = self
             .conn
@@ -472,6 +500,34 @@ mod tests {
         s.set_run_status(id, RunStatus::Posted, None).unwrap();
         assert_eq!(s.find_reviewed_head("github.com", "o", "r", 7, "A").unwrap(), Some(id));
         assert_eq!(s.find_reviewed_head("github.com", "o", "r", 7, "B").unwrap(), None);
+    }
+
+    #[test]
+    fn sweep_marks_running_rows_failed_as_interrupted() {
+        let s = Store::open_in_memory().unwrap();
+        let a = s.insert_run(&new_run("A")).unwrap();
+        let b = s.insert_run(&new_run("B")).unwrap();
+        s.set_run_status(b, RunStatus::Posted, None).unwrap();
+        assert_eq!(s.sweep_interrupted().unwrap(), 1);
+        assert_eq!(s.run_status(a).unwrap(), "failed");
+        assert_eq!(s.run_error(a).unwrap().as_deref(), Some("interrupted"));
+        assert_eq!(s.run_status(b).unwrap(), "posted");
+    }
+
+    #[test]
+    fn record_posted_is_all_or_nothing() {
+        let s = Store::open_in_memory().unwrap();
+        let id = s.insert_run(&new_run("A")).unwrap();
+        let key = CommentKey {
+            host: "github.com".into(),
+            owner: "o".into(),
+            repo: "r".into(),
+            pr: 7,
+            path: "a".into(),
+            line: Some(1),
+        };
+        s.record_posted(id, 9, "u", "COMMENT", &[(key.clone(), "h".into())]).unwrap();
+        assert!(s.posted_comment_exists(&key, "h").unwrap());
     }
 
     #[test]

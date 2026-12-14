@@ -528,3 +528,35 @@ async fn quoted_review_values_are_not_stored_in_the_error_column() {
         err.chain()
     );
 }
+
+#[tokio::test]
+async fn startup_sweep_marks_older_running_rows_interrupted() {
+    let env = setup(DIFF.into(), Some(REVIEW_JSON), true).await;
+    let store = Store::open_in_memory().unwrap();
+    let old = store
+        .insert_run(&hatbot::store::NewRun {
+            host: "gh".into(),
+            owner: "acme".into(),
+            repo: "app".into(),
+            pr: 3,
+            head_sha: "old".into(),
+            finder_model: "m".into(),
+            reviewer_model: None,
+            run_dir: "/tmp/old".into(),
+        })
+        .unwrap();
+    run_review_in(
+        &args(Trust::Untrusted, true),
+        &env.cfg,
+        &store,
+        &env.hc,
+        &env.dirs,
+    )
+    .await
+    .unwrap();
+    assert_eq!(status_of(&store, old), "failed");
+    assert_eq!(
+        store.run_error(old).unwrap().as_deref(),
+        Some("interrupted")
+    );
+}

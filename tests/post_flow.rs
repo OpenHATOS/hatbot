@@ -406,3 +406,39 @@ async fn human_review_with_bot_id_is_not_the_bots() {
     let out = go(&server, &store, &run, false, false).await.unwrap();
     assert!(matches!(out, PostOutcome::Posted { .. }));
 }
+
+#[tokio::test]
+async fn store_error_after_a_2xx_post_warns_but_does_not_fail_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("h.db");
+    let store = Store::open(&db).unwrap();
+    let id = store
+        .insert_run(&NewRun {
+            host: "github.com".into(),
+            owner: "acme".into(),
+            repo: "app".into(),
+            pr: 7,
+            head_sha: HEAD.into(),
+            finder_model: "m".into(),
+            reviewer_model: None,
+            run_dir: "/tmp/r".into(),
+        })
+        .unwrap();
+    let run = RunRecord { id, host: "github.com".into(), head_sha: HEAD.into() };
+    // Make the bookkeeping insert fail after GitHub accepted the review.
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER boom BEFORE INSERT ON posted_reviews
+             BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+        )
+        .unwrap();
+    let server = MockServer::start().await;
+    mock_head(&server, HEAD).await;
+    mock_bot(&server).await;
+    mock_reviews(&server, vec![]).await;
+    mock_post(&server, 1).await;
+    let out = go(&server, &store, &run, false, false).await.unwrap();
+    assert!(matches!(out, PostOutcome::Posted { .. }));
+    assert_eq!(store.run_status(id).unwrap(), "posted");
+}

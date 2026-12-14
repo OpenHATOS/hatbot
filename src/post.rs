@@ -59,8 +59,10 @@ pub async fn publish(
     )
     .await;
     if let Err(e) = &result {
-        // Best effort: the original error is the one worth reporting.
-        let _ = store.set_run_status(run.id, RunStatus::Failed, Some(&e.to_string()));
+        // The original error is the one worth reporting; a failed status write is only warned about.
+        if let Err(w) = store.set_run_status(run.id, RunStatus::Failed, Some(&e.to_string())) {
+            eprintln!("warning: could not mark run {} failed: {w}", run.id);
+        }
     }
     result
 }
@@ -119,24 +121,28 @@ async fn publish_inner(
 
     // 4. Post, then record only after success.
     let posted = client.post_review(t, &payload).await?;
-    store.record_posted_review(
-        run.id,
-        posted.id,
-        &posted.html_url,
-        event.as_wire(),
-        payload.comments.len() as u32,
-    )?;
-    for c in &validated.payload_comments {
-        let key = CommentKey {
-            host: run.host.clone(),
-            owner: t.owner.clone(),
-            repo: t.repo.clone(),
-            pr: t.number,
-            path: c.path.clone(),
-            line: Some(c.line),
-        };
-        store.record_posted_comment(run.id, &key, &body_sha256(&c.body))?;
+    // GitHub accepted the review. From here a bookkeeping failure must not turn into a
+    // `failed` run, because the review exists: warn and go on.
+    if let Err(e) = store.set_run_status(run.id, RunStatus::Posted, None) {
+        eprintln!("warning: review posted ({}) but marking the run posted failed: {e}", posted.html_url);
     }
-    store.set_run_status(run.id, RunStatus::Posted, None)?;
+    let comments: Vec<(CommentKey, String)> = validated
+        .payload_comments
+        .iter()
+        .map(|c| {
+            let key = CommentKey {
+                host: run.host.clone(),
+                owner: t.owner.clone(),
+                repo: t.repo.clone(),
+                pr: t.number,
+                path: c.path.clone(),
+                line: Some(c.line),
+            };
+            (key, body_sha256(&c.body))
+        })
+        .collect();
+    if let Err(e) = store.record_posted(run.id, posted.id, &posted.html_url, event.as_wire(), &comments) {
+        eprintln!("warning: review posted ({}) but recording it failed: {e}", posted.html_url);
+    }
     Ok(PostOutcome::Posted { url: posted.html_url })
 }
