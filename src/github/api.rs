@@ -137,6 +137,9 @@ impl From<RawReview> for ReviewInfo {
     }
 }
 
+/// Hard cap on pages followed in one paginated call.
+pub(crate) const MAX_PAGES: usize = 1000;
+
 const JSON_ACCEPT: &str = "application/vnd.github+json";
 
 /// Pulls `message` from GitHub's JSON error body, else a trimmed text body.
@@ -209,8 +212,15 @@ impl GithubClient {
     /// on the API origin so the token is never sent elsewhere.
     async fn paged<T: serde::de::DeserializeOwned>(&self, first: Url) -> Result<Vec<T>> {
         let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        seen.insert(first.to_string());
         let mut next = Some(first);
         while let Some(url) = next.take() {
+            if seen.len() > MAX_PAGES {
+                return Err(GithubError::Malformed(format!(
+                    "pagination exceeded {MAX_PAGES} pages"
+                )));
+            }
             let resp = self.send(self.request(Method::GET, url)).await?;
             let link = next_link(&resp);
             out.extend(resp.json::<Vec<T>>().await?);
@@ -218,6 +228,11 @@ impl GithubClient {
                 let u = self.api_base.join(&l)?;
                 if u.origin() != self.api_base.origin() {
                     return Err(GithubError::CrossOriginLink(l));
+                }
+                if !seen.insert(u.to_string()) {
+                    return Err(GithubError::Malformed(format!(
+                        "pagination repeat: next link {u} was already visited"
+                    )));
                 }
                 next = Some(u);
             }

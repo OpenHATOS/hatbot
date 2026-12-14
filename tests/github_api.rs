@@ -370,3 +370,36 @@ async fn error_message_is_surfaced_without_token() {
     assert!(!err.to_string().contains("ghs_"));
     assert!(!format!("{c:?}").contains("ghs_"));
 }
+
+#[tokio::test]
+async fn repeating_next_link_is_an_error_and_bounded() {
+    let server = MockServer::start().await;
+    let next = format!("<{}/repos/acme/app/pulls/7/files?page=2>; rel=\"next\"", server.uri());
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls/7/files"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("Link", next.as_str())
+                .set_body_json(json!([{"filename": "a.rs", "status": "modified"}])),
+        )
+        .expect(2)
+        .mount(&server)
+        .await;
+    let err = client(&format!("{}/", server.uri())).files(&target()).await.unwrap_err();
+    assert!(matches!(&err, GithubError::Malformed(m) if m.contains("repeat")), "{err:?}");
+}
+
+#[tokio::test]
+async fn repeating_graphql_cursor_is_an_error_and_bounded() {
+    let server = MockServer::start().await;
+    let node = json!({"isResolved": false, "isOutdated": false, "path": "a.rs", "line": 1,
+                      "comments": {"nodes": []}});
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(threads_page(true, Some("c1"), json!([node]))))
+        .expect(2)
+        .mount(&server)
+        .await;
+    let err = client(&format!("{}/", server.uri())).review_threads(&target()).await.unwrap_err();
+    assert!(matches!(&err, GithubError::Malformed(m) if m.contains("repeat")), "{err:?}");
+}

@@ -94,7 +94,14 @@ impl GithubClient {
         let endpoint = graphql_url(&self.api_base);
         let mut out = Vec::new();
         let mut cursor: Option<String> = None;
+        let mut seen = std::collections::HashSet::new();
         loop {
+            if seen.len() >= super::api::MAX_PAGES {
+                return Err(GithubError::Malformed(format!(
+                    "review thread pagination exceeded {} pages",
+                    super::api::MAX_PAGES
+                )));
+            }
             let body = json!({
                 "query": QUERY,
                 "variables": {
@@ -125,7 +132,14 @@ impl GithubClient {
                 comments: n.comments.nodes.into_iter().map(|c| c.body).collect(),
             }));
             match (threads.page_info.has_next_page, threads.page_info.end_cursor) {
-                (true, Some(c)) => cursor = Some(c),
+                (true, Some(c)) => {
+                    if !seen.insert(c.clone()) {
+                        return Err(GithubError::Malformed(format!(
+                            "review thread pagination repeat: cursor {c} was already visited"
+                        )));
+                    }
+                    cursor = Some(c);
+                }
                 _ => break,
             }
         }
