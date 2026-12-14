@@ -228,6 +228,15 @@ impl Store {
         Ok(self.conn.last_insert_rowid())
     }
 
+    /// Record the `hc` terminal id once the stage has started, to help debugging.
+    pub fn set_stage_terminal(&self, id: i64, terminal: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE stages SET terminal_id = ?1 WHERE id = ?2",
+            params![terminal, id],
+        )?;
+        Ok(())
+    }
+
     pub fn finish_stage(
         &self,
         id: i64,
@@ -500,6 +509,19 @@ mod tests {
         s.set_run_status(id, RunStatus::Posted, None).unwrap();
         assert_eq!(s.find_reviewed_head("github.com", "o", "r", 7, "A").unwrap(), Some(id));
         assert_eq!(s.find_reviewed_head("github.com", "o", "r", 7, "B").unwrap(), None);
+    }
+
+    #[test]
+    fn stage_terminal_is_recorded() {
+        let s = Store::open_in_memory().unwrap();
+        let run = s.insert_run(&new_run("A")).unwrap();
+        let st = s.insert_stage(run, StageKind::Finder, None).unwrap();
+        s.set_stage_terminal(st, "term-1").unwrap();
+        let got: String = s
+            .conn
+            .query_row("SELECT terminal_id FROM stages WHERE id = ?1", [st], |r| r.get(0))
+            .unwrap();
+        assert_eq!(got, "term-1");
     }
 
     #[test]
