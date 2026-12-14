@@ -70,7 +70,10 @@ pub fn app_jwt(app_id: u64, key_pem: &[u8], now: i64) -> Result<String, AuthErro
 
 /// Builds the HTTP client, trusting the host's extra CA bundle when given.
 pub fn build_client(ca_bundle: Option<&Path>) -> Result<reqwest::Client, AuthError> {
-    let mut builder = reqwest::Client::builder();
+    // GitHub rejects requests without a User-Agent with 403, including the
+    // installation token exchange, so every client sets one.
+    let mut builder =
+        reqwest::Client::builder().user_agent(concat!("hatbot/", env!("CARGO_PKG_VERSION")));
     if let Some(path) = ca_bundle {
         let pem = std::fs::read(path).map_err(|source| AuthError::CaBundleIo {
             path: path.to_path_buf(),
