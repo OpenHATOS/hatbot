@@ -1,0 +1,46 @@
+# Example hatbot config. Copy to ~/.config/hatbot/config.toml (or point
+# HATBOT_CONFIG at it) and replace every placeholder.
+#
+# Each host needs its own GitHub App, so each host has its own profile.
+
+# Used when a target omits the host, as in `acme/app#7`.
+default_host = "github"
+
+# Optional. Passed to Claude Code, one model per stage.
+finder_model = "sonnet"
+reviewer_model = "opus"
+
+# Optional, default false. Keep the worktree after a successful post.
+# Failed runs always keep theirs.
+keep_worktrees = false
+
+# github.com
+[hosts.github]
+api_base_url = "https://api.github.com"
+web_base_url = "https://github.com"
+app_id = 111111
+private_key_path = "/path/to/github-app.pem"
+# The App's slug. Its bot user is "<slug>[bot]". Required to post.
+app_slug = "example-review-app"
+
+# GitHub Enterprise Server
+[hosts.ghes]
+api_base_url = "https://ghe.example.com/api/v3"
+web_base_url = "https://ghe.example.com"
+app_id = 222222
+private_key_path = "/path/to/ghes-app.pem"
+app_slug = "example-review-app"
+# Extra trusted CAs, for an internal certificate authority.
+ca_bundle = "/path/to/ghes-ca.pem"
+# Optional. Skips the per-repo installation lookup.
+installation_id = 33333333
+
+# GitHub Enterprise Cloud with Enterprise Managed Users (data residency URL shown)
+[hosts.emu]
+api_base_url = "https://api.tenant.ghe.com"
+web_base_url = "https://tenant.ghe.com"
+app_id = 444444
+private_key_path = "/path/to/emu-app.pem"
+app_slug = "example-review-app"
+# Optional, default true. Set false to stop stage 2 from choosing APPROVE.
+allow_approve = false
