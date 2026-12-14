@@ -184,14 +184,15 @@ fn bare_read_tools_are_never_allowed_and_secrets_are_denied() {
             assert!(!allow.contains(&bare.to_string()), "{allow:?}");
             assert!(!flag.split(',').any(|r| r == bare), "{flag}");
         }
-        let wt = format!("(/{}/**)", s.cwd.display());
-        for tool in ["Read", "Grep", "Glob"] {
-            assert!(allow.contains(&format!("{tool}{wt}")), "{allow:?}");
+        // Claude Code ignores Grep(...) and Glob(...) rules; Read(...) covers all three tools.
+        for rule in ["Grep", "Glob"] {
+            assert!(!allow.iter().any(|a| a.starts_with(rule)), "{allow:?}");
+            assert!(!deny.iter().any(|a| a.starts_with(rule)), "{deny:?}");
         }
+        let wt = format!("Read(/{}/**)", s.cwd.display());
+        assert!(allow.contains(&wt), "{allow:?}");
         for p in ["/keys/app.pem", "/home/u/.ssh/**"] {
-            for tool in ["Read", "Grep", "Glob"] {
-                assert!(deny.contains(&format!("{tool}(/{p})")), "{deny:?}");
-            }
+            assert!(deny.contains(&format!("Read(/{p})")), "{deny:?}");
         }
     }
 }
@@ -300,11 +301,12 @@ fn prompt_goes_through_stdin_even_with_hostile_path() {
     assert_eq!(settings.as_object().unwrap().len(), 2);
     for w in &s.allowed_writes {
         assert!(
-            allow.contains(&format!("Write(/{})", w.display())),
+            allow.contains(&format!("Edit(/{})", w.display())),
             "{allow:?}"
         );
     }
-    assert_eq!(allow.iter().filter(|a| a.starts_with("Write")).count(), 2);
+    assert_eq!(allow.iter().filter(|a| a.starts_with("Edit")).count(), 2);
+    assert!(!allow.iter().any(|a| a.starts_with("Write")), "{allow:?}");
     assert!(!allow.contains(&"Bash".to_string()));
 }
 
