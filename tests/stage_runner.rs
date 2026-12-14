@@ -12,6 +12,18 @@ fn fixture() -> PathBuf {
 
 /// Write an `hc` wrapper into `dir` that bakes in the fake's config, so tests need no env mutation.
 fn make_hc(dir: &Path, exec: bool, exit: i32) -> (PathBuf, PathBuf) {
+    make_hc_with(dir, exec, exit, 0, false)
+}
+
+/// `claude_exit`: exit status of the claude stand-in. `inject`: the wrapper exports token
+/// variables, simulating a pty that hands them to the child regardless of what hc removed.
+fn make_hc_with(
+    dir: &Path,
+    exec: bool,
+    exit: i32,
+    claude_exit: i32,
+    inject: bool,
+) -> (PathBuf, PathBuf) {
     let log = dir.join("rec");
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -19,8 +31,9 @@ fn make_hc(dir: &Path, exec: bool, exit: i32) -> (PathBuf, PathBuf) {
     std::fs::write(
         &stub,
         format!(
-            "#!/bin/sh\ncat > '{d}/stdin.txt'\nprintf '%s\\n' \"$@\" > '{d}/claude.argv'\n",
-            d = dir.display()
+            "#!/bin/sh\ncat > '{d}/stdin.txt'\nprintf '%s\\n' \"$@\" > '{d}/claude.argv'\nenv > '{d}/claude.env'\n[ -f '{d}/write_to' ] && echo out > \"$(cat '{d}/write_to')\"\nexit {ce}\n",
+            d = dir.display(),
+            ce = claude_exit
         ),
     )
     .unwrap();
@@ -28,7 +41,12 @@ fn make_hc(dir: &Path, exec: bool, exit: i32) -> (PathBuf, PathBuf) {
     std::fs::write(
         &hc,
         format!(
-            "#!/bin/sh\nexport FAKE_HC_LOG='{}' FAKE_HC_EXEC={} FAKE_HC_EXIT={}\nPATH='{}':\"$PATH\"\nexec '{}' \"$@\"\n",
+            "#!/bin/sh\n{}export FAKE_HC_LOG='{}' FAKE_HC_EXEC={} FAKE_HC_EXIT={}\nPATH='{}':\"$PATH\"\nexec '{}' \"$@\"\n",
+            if inject {
+                "export GH_TOKEN=tok1 GITHUB_TOKEN=tok2 HATBOT_DB=/d HATBOT_CONFIG=/c\n"
+            } else {
+                ""
+            },
             log.display(),
             exec as i32,
             exit,
@@ -109,7 +127,7 @@ fn reviewer_can_write_report_and_review_only() {
 #[test]
 fn run_stage_passes_cwd_and_reports_missing_output() {
     let tmp = tempfile::tempdir().unwrap();
-    let (hc, log) = make_hc(tmp.path(), false, 0);
+    let (hc, log) = make_hc(tmp.path(), true, 0);
     let s = spec(tmp.path(), StageKind::Finder, Trust::Untrusted);
     let res = run_stage(&hc, &s).unwrap();
     assert!(!res.output_exists);
@@ -127,9 +145,9 @@ fn run_stage_passes_cwd_and_reports_missing_output() {
 #[test]
 fn run_stage_reports_output_when_written() {
     let tmp = tempfile::tempdir().unwrap();
-    let (hc, _) = make_hc(tmp.path(), false, 0);
+    let (hc, _) = make_hc(tmp.path(), true, 0);
     let s = spec(tmp.path(), StageKind::Finder, Trust::Untrusted);
-    std::fs::write(&s.output, "x").unwrap();
+    std::fs::write(tmp.path().join("write_to"), s.output.display().to_string()).unwrap();
     assert!(run_stage(&hc, &s).unwrap().output_exists);
 }
 
@@ -206,7 +224,7 @@ fn child_env_drops_tokens_and_hatbot_vars() {
     if let Ok(dir) = std::env::var("PROBE_DIR") {
         // Child mode: run under the parent's poisoned environment.
         let dir = PathBuf::from(dir);
-        let (hc, _) = make_hc(&dir, false, 0);
+        let (hc, _) = make_hc(&dir, true, 0);
         let s = spec(&dir, StageKind::Finder, Trust::Untrusted);
         run_stage(&hc, &s).unwrap();
         return;
@@ -240,4 +258,112 @@ fn child_env_drops_tokens_and_hatbot_vars() {
     }
     assert!(!env.contains("secret-"));
     assert!(env.lines().any(|l| l == "KEEP_ME=yes"));
+}
+
+fn exit_file(s: &StageSpec) -> PathBuf {
+    s.output
+        .parent()
+        .unwrap()
+        .join(format!("{}.exit", s.kind.as_str()))
+}
+
+#[test]
+fn missing_exit_file_is_incomplete() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (hc, _) = make_hc(tmp.path(), false, 0);
+    let s = spec(tmp.path(), StageKind::Finder, Trust::Untrusted);
+    let err = run_stage(&hc, &s).unwrap_err();
+    assert!(matches!(err, StageError::Incomplete), "{err:?}");
+}
+
+#[test]
+fn nonzero_claude_exit_is_claude_failed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (hc, _) = make_hc_with(tmp.path(), true, 0, 3, false);
+    let s = spec(tmp.path(), StageKind::Finder, Trust::Untrusted);
+    let err = run_stage(&hc, &s).unwrap_err();
+    assert!(
+        matches!(err, StageError::ClaudeFailed { code: 3 }),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn zero_claude_exit_succeeds() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (hc, _) = make_hc(tmp.path(), true, 0);
+    let s = spec(tmp.path(), StageKind::Finder, Trust::Untrusted);
+    let res = run_stage(&hc, &s).unwrap();
+    assert!(!res.output_exists);
+    assert_eq!(std::fs::read_to_string(exit_file(&s)).unwrap().trim(), "0");
+}
+
+#[test]
+fn stale_output_and_exit_are_removed_before_run() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (hc, _) = make_hc(tmp.path(), false, 0);
+    let s = spec(tmp.path(), StageKind::Finder, Trust::Untrusted);
+    std::fs::write(&s.output, "stale").unwrap();
+    std::fs::write(exit_file(&s), "0\n").unwrap();
+    let err = run_stage(&hc, &s).unwrap_err();
+    assert!(matches!(err, StageError::Incomplete), "{err:?}");
+    assert!(!s.output.exists());
+    assert!(!exit_file(&s).exists());
+}
+
+fn read_rules(s: &StageSpec) -> Vec<String> {
+    let path = s
+        .output
+        .parent()
+        .unwrap()
+        .join(format!("{}.settings.json", s.kind.as_str()));
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let mut r: Vec<String> = v["permissions"]["allow"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_str().unwrap().to_string())
+        .filter(|x| x.starts_with("Read("))
+        .collect();
+    r.sort();
+    r
+}
+
+#[test]
+fn settings_grant_read_on_exact_input_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (hc, _) = make_hc(tmp.path(), true, 0);
+    for kind in [StageKind::Finder, StageKind::Reviewer] {
+        let s = spec(tmp.path(), kind, Trust::Untrusted);
+        let root = s.output.parent().unwrap().to_path_buf();
+        run_stage(&hc, &s).unwrap();
+        let mut want = vec![
+            format!("Read(/{})", root.join("context.json").display()),
+            format!("Read(/{})", root.join("diff.patch").display()),
+            format!("Read(/{})", s.prompt_file.display()),
+        ];
+        if kind == StageKind::Reviewer {
+            want.push(format!("Read(/{})", root.join("report.md").display()));
+        }
+        want.sort();
+        assert_eq!(read_rules(&s), want, "{kind:?}");
+    }
+}
+
+#[test]
+fn script_unsets_token_vars_even_if_hc_injects_them() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (hc, _) = make_hc_with(tmp.path(), true, 0, 0, true);
+    let s = spec(tmp.path(), StageKind::Finder, Trust::Untrusted);
+    run_stage(&hc, &s).unwrap();
+    let env = std::fs::read_to_string(tmp.path().join("claude.env")).unwrap();
+    for name in ["GH_TOKEN", "GITHUB_TOKEN", "HATBOT_DB", "HATBOT_CONFIG"] {
+        assert!(
+            !env.lines().any(|l| l.starts_with(&format!("{name}="))),
+            "{name} leaked"
+        );
+    }
+    assert!(!env.contains("tok1") && !env.contains("tok2"));
+    assert!(env.lines().any(|l| l.starts_with("PATH=")));
 }

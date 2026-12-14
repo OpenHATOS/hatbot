@@ -35,6 +35,10 @@ pub enum StageError {
     Spawn(#[source] std::io::Error),
     #[error("hc exited with {code:?}: {stderr}")]
     HcFailed { code: Option<i32>, stderr: String },
+    #[error("claude did not record an exit status; the stage did not complete")]
+    Incomplete,
+    #[error("claude exited with status {code}")]
+    ClaudeFailed { code: i32 },
     #[error("writing settings {path}: {source}")]
     Settings {
         path: PathBuf,
@@ -81,8 +85,7 @@ fn sh_quote(s: &str) -> String {
 }
 
 fn settings_path(spec: &StageSpec) -> PathBuf {
-    let dir = spec.output.parent().unwrap_or_else(|| Path::new("."));
-    dir.join(format!("{}.settings.json", spec.kind.as_str()))
+    run_root(spec).join(format!("{}.settings.json", spec.kind.as_str()))
 }
 
 fn write_settings(spec: &StageSpec) -> Result<PathBuf, StageError> {
@@ -95,6 +98,11 @@ fn write_settings(spec: &StageSpec) -> Result<PathBuf, StageError> {
         spec.allowed_writes
             .iter()
             .map(|p| format!("Write(/{})", p.display())),
+    );
+    allow.extend(
+        read_grants(spec)
+            .iter()
+            .map(|p| format!("Read(/{})", p.display())),
     );
     let json = serde_json::json!({ "permissions": { "allow": allow } });
     let path = settings_path(spec);
@@ -109,11 +117,7 @@ fn write_settings(spec: &StageSpec) -> Result<PathBuf, StageError> {
 
 /// The shell script `hc` runs. The prompt file path appears only in the stdin redirect.
 fn claude_script(spec: &StageSpec, settings: &Path) -> String {
-    let mut parts = vec![
-        "exec".to_string(),
-        CLAUDE_BIN.to_string(),
-        FLAG_PRINT.to_string(),
-    ];
+    let mut parts = vec![CLAUDE_BIN.to_string(), FLAG_PRINT.to_string()];
     if let Some(m) = &spec.model {
         parts.extend([FLAG_MODEL.to_string(), sh_quote(m)]);
     }
@@ -129,7 +133,38 @@ fn claude_script(spec: &StageSpec, settings: &Path) -> String {
         "<".to_string(),
         sh_quote(&spec.prompt_file.display().to_string()),
     ]);
-    parts.join(" ")
+    let exit_file = sh_quote(&exit_path(spec).display().to_string());
+    // Unset in the script itself so removal does not depend on how the terminal inherits env.
+    format!(
+        "unset {}; for v in $(env | sed -n 's/^\\({}[A-Za-z0-9_]*\\)=.*/\\1/p'); do unset \"$v\"; done; {}; echo $? > {}",
+        CLEARED_ENV.join(" "),
+        CLEARED_ENV_PREFIX,
+        parts.join(" "),
+        exit_file
+    )
+}
+
+fn run_root(spec: &StageSpec) -> &Path {
+    spec.output.parent().unwrap_or_else(|| Path::new("."))
+}
+
+fn exit_path(spec: &StageSpec) -> PathBuf {
+    run_root(spec).join(format!("{}.exit", spec.kind.as_str()))
+}
+
+/// Run-root input files this stage may read: context, diff, its prompt, and for the
+/// reviewer the finder's report.
+fn read_grants(spec: &StageSpec) -> Vec<PathBuf> {
+    let root = run_root(spec);
+    let mut r = vec![
+        root.join("context.json"),
+        root.join("diff.patch"),
+        spec.prompt_file.clone(),
+    ];
+    if spec.kind == StageKind::Reviewer {
+        r.push(root.join("report.md"));
+    }
+    r
 }
 
 fn build_command(hc: &Path, spec: &StageSpec, settings: &Path) -> Command {
@@ -158,6 +193,19 @@ pub fn run_stage(hc: &Path, spec: &StageSpec) -> Result<StageResult, StageError>
         return Err(StageError::HcNotFound(hc.to_path_buf()));
     }
     let settings = write_settings(spec)?;
+    // Stale files from an earlier run must not be mistaken for this run's result.
+    for stale in [spec.output.clone(), exit_path(spec)] {
+        match std::fs::remove_file(&stale) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(source) => {
+                return Err(StageError::Settings {
+                    path: stale,
+                    source,
+                });
+            }
+        }
+    }
     let out = build_command(hc, spec, &settings)
         .output()
         .map_err(|e| match e.kind() {
@@ -169,6 +217,14 @@ pub fn run_stage(hc: &Path, spec: &StageSpec) -> Result<StageResult, StageError>
             code: out.status.code(),
             stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
         });
+    }
+    // hc's own completion semantics are not relied on; only claude's recorded status counts.
+    let code = std::fs::read_to_string(exit_path(spec))
+        .ok()
+        .and_then(|t| t.trim().parse::<i32>().ok())
+        .ok_or(StageError::Incomplete)?;
+    if code != 0 {
+        return Err(StageError::ClaudeFailed { code });
     }
     Ok(StageResult {
         terminal: String::from_utf8_lossy(&out.stdout).trim().to_string(),
