@@ -407,3 +407,68 @@ async fn error_display_never_leaks_token_or_key_path() {
     assert!(!text.contains("secret-key"), "{text}");
     assert!(!text.contains("ghs_secret"), "{text}");
 }
+
+async fn mount_post(env: &Env) {
+    Mock::given(method("POST"))
+        .and(path("/repos/acme/app/pulls/7/reviews"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": 9, "user": {"id": 4242, "type": "Bot"}, "state": "COMMENTED",
+            "commit_id": env.sha, "body": "", "html_url": "https://example.com/r/9"})))
+        .mount(&env.server)
+        .await;
+}
+
+#[tokio::test]
+async fn dry_run_does_not_block_a_later_real_post_on_the_same_head() {
+    let env = setup(DIFF.into(), Some(REVIEW_JSON), true).await;
+    mount_post(&env).await;
+    let store = Store::open_in_memory().unwrap();
+    let a = run_review_in(
+        &args(Trust::Untrusted, true),
+        &env.cfg,
+        &store,
+        &env.hc,
+        &env.dirs,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(a, PostOutcome::DryRun(_)));
+    let b = run_review_in(
+        &args(Trust::Untrusted, false),
+        &env.cfg,
+        &store,
+        &env.hc,
+        &env.dirs,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(b, PostOutcome::Posted { .. }), "{b:?}");
+    assert_eq!(posts_to_reviews(&env).await, 1);
+}
+
+#[tokio::test]
+async fn posted_run_makes_second_non_forced_run_skip() {
+    let env = setup(DIFF.into(), Some(REVIEW_JSON), true).await;
+    mount_post(&env).await;
+    let store = Store::open_in_memory().unwrap();
+    run_review_in(
+        &args(Trust::Untrusted, false),
+        &env.cfg,
+        &store,
+        &env.hc,
+        &env.dirs,
+    )
+    .await
+    .unwrap();
+    let b = run_review_in(
+        &args(Trust::Untrusted, false),
+        &env.cfg,
+        &store,
+        &env.hc,
+        &env.dirs,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(b, PostOutcome::SkippedDuplicate { .. }), "{b:?}");
+    assert_eq!(posts_to_reviews(&env).await, 1);
+}

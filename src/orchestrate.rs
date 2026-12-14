@@ -251,9 +251,10 @@ pub async fn run_review_in(
         Err(e) => return Err(fail(store, &run, &rd, worktree_exists, e)),
     };
 
-    // `publish` treats an earlier `reviewed` run for this head as a duplicate, so this run
-    // cannot be marked `reviewed` before it: a dry run is marked after, a real post goes
-    // straight from `running` to its final status.
+    st(
+        "mark reviewed",
+        store.set_run_status(run.id, RunStatus::Reviewed, None),
+    )?;
     let result = publish(
         &client,
         store,
@@ -270,12 +271,6 @@ pub async fn run_review_in(
     let cache = RepoCache::new(dirs.repos_root.clone());
     match result {
         Ok(outcome) => {
-            if matches!(outcome, PostOutcome::DryRun(_)) {
-                st(
-                    "mark reviewed",
-                    store.set_run_status(run.id, RunStatus::Reviewed, None),
-                )?;
-            }
             if !cfg.keep_worktrees {
                 let bare = cache.bare_path(host, &target.owner, &target.repo);
                 if let Err(e) = RepoCache::remove_worktree(&bare, &rd.worktree()) {

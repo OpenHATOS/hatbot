@@ -335,7 +335,8 @@ impl Store {
         Ok(changed)
     }
 
-    /// Id of the latest run for this PR head that reached `reviewed` or `posted`.
+    /// Id of the latest run for this PR head that reached `posted`. Runs that only
+    /// validated (`reviewed`, including dry runs) do not count.
     pub fn find_reviewed_head(
         &self,
         host: &str,
@@ -349,7 +350,7 @@ impl Store {
             .query_row(
                 "SELECT id FROM runs
                  WHERE host = ?1 AND owner = ?2 AND repo = ?3 AND pr = ?4 AND head_sha = ?5
-                   AND status IN ('reviewed', 'posted')
+                   AND status = 'posted'
                  ORDER BY id DESC LIMIT 1",
                 params![host, owner, repo, pr as i64, head_sha],
                 |r| r.get(0),
@@ -459,6 +460,8 @@ mod tests {
         let s = Store::open_in_memory().unwrap();
         let id = s.insert_run(&new_run("A")).unwrap();
         assert_eq!(s.find_reviewed_head("github.com", "o", "r", 7, "A").unwrap(), None);
+        s.set_run_status(id, RunStatus::Reviewed, None).unwrap();
+        assert_eq!(s.find_reviewed_head("github.com", "o", "r", 7, "A").unwrap(), None, "reviewed must not count");
         s.set_run_status(id, RunStatus::Posted, None).unwrap();
         assert_eq!(s.find_reviewed_head("github.com", "o", "r", 7, "A").unwrap(), Some(id));
         assert_eq!(s.find_reviewed_head("github.com", "o", "r", 7, "B").unwrap(), None);
