@@ -40,8 +40,33 @@ pub fn body_sha256(body: &str) -> String {
         .collect()
 }
 
+/// Gate and post a review. Any error marks the run `failed` before returning.
 #[allow(clippy::too_many_arguments)]
 pub async fn publish(
+    client: &GithubClient,
+    store: &Store,
+    t: &Target,
+    run: &RunRecord,
+    validated: Validated,
+    event: Event,
+    summary: &str,
+    app_slug: Option<&str>,
+    dry_run: bool,
+    force: bool,
+) -> Result<PostOutcome, PostError> {
+    let result = publish_inner(
+        client, store, t, run, validated, event, summary, app_slug, dry_run, force,
+    )
+    .await;
+    if let Err(e) = &result {
+        // Best effort: the original error is the one worth reporting.
+        let _ = store.set_run_status(run.id, RunStatus::Failed, Some(&e.to_string()));
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn publish_inner(
     client: &GithubClient,
     store: &Store,
     t: &Target,

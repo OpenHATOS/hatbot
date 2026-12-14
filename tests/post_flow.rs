@@ -5,7 +5,7 @@ use hatbot::store::{NewRun, RunStatus, Store};
 use hatbot::target::Target;
 use serde_json::json;
 use url::Url;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const HEAD: &str = "head1";
@@ -325,4 +325,84 @@ fn payload_serialises_event_and_comment_shape() {
 fn body_without_notes_is_just_the_summary() {
     let p = build_payload(&validated(), Event::Comment, HEAD, "Only summary");
     assert_eq!(p.body, "Only summary");
+}
+
+#[tokio::test]
+async fn github_error_during_post_marks_run_failed() {
+    let server = MockServer::start().await;
+    mock_head(&server, HEAD).await;
+    mock_bot(&server).await;
+    mock_reviews(&server, vec![]).await;
+    Mock::given(method("POST"))
+        .and(path("/repos/acme/app/pulls/7/reviews"))
+        .respond_with(ResponseTemplate::new(422).set_body_json(json!({"message": "bad"})))
+        .mount(&server)
+        .await;
+    let (store, run) = setup();
+    assert!(go(&server, &store, &run, false, false).await.is_err());
+    assert_eq!(store.run_status(run.id).unwrap(), "failed");
+}
+
+#[tokio::test]
+async fn missing_slug_marks_run_failed() {
+    let server = MockServer::start().await;
+    mock_head(&server, HEAD).await;
+    let (store, run) = setup();
+    let r = publish(
+        &client(&server), &store, &target(), &run, validated(),
+        Event::Comment, "s", None, false, false,
+    )
+    .await;
+    assert!(matches!(r, Err(PostError::MissingAppSlug)));
+    assert_eq!(store.run_status(run.id).unwrap(), "failed");
+}
+
+#[tokio::test]
+async fn posted_body_carries_head_event_and_comment_shape() {
+    let server = MockServer::start().await;
+    mock_head(&server, HEAD).await;
+    mock_bot(&server).await;
+    mock_reviews(&server, vec![]).await;
+    Mock::given(method("POST"))
+        .and(path("/repos/acme/app/pulls/7/reviews"))
+        .and(body_partial_json(json!({
+            "commit_id": HEAD,
+            "event": "COMMENT",
+            "body": "Looks fine",
+            "comments": [{"path": "src/a.rs", "line": 3, "side": "RIGHT", "body": "use a loop"}]
+        })))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(review(500, BOT_ID, "Bot", "COMMENTED", HEAD)),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let (store, run) = setup();
+    let out = go(&server, &store, &run, false, false).await.unwrap();
+    assert!(matches!(out, PostOutcome::Posted { .. }));
+}
+
+#[tokio::test]
+async fn human_review_with_bot_id_is_not_the_bots() {
+    let server = MockServer::start().await;
+    mock_head(&server, HEAD).await;
+    mock_bot(&server).await;
+    mock_reviews(
+        &server,
+        vec![
+            review(41, BOT_ID, "User", "COMMENTED", HEAD),
+            review(42, BOT_ID, "User", "PENDING", "old"),
+        ],
+    )
+    .await;
+    Mock::given(method("DELETE"))
+        .and(path("/repos/acme/app/pulls/7/reviews/42"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+    mock_post(&server, 1).await;
+    let (store, run) = setup();
+    let out = go(&server, &store, &run, false, false).await.unwrap();
+    assert!(matches!(out, PostOutcome::Posted { .. }));
 }

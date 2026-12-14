@@ -365,8 +365,8 @@ impl Store {
             .is_some())
     }
 
-    #[cfg(test)]
-    fn run_status(&self, id: i64) -> Result<String> {
+    /// Current status string of a run.
+    pub fn run_status(&self, id: i64) -> Result<String> {
         Ok(self
             .conn
             .query_row("SELECT status FROM runs WHERE id = ?1", [id], |r| r.get(0))?)
