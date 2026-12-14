@@ -182,18 +182,25 @@ Rules:
 {tools}
 ";
 
-const TOOLS_UNTRUSTED: &str = "Tools: Read, Grep, and Glob. No shell and no network.";
-const TOOLS_TRUSTED: &str = "Tools: Read, Grep, Glob, and Bash inside the worktree `{worktree}`.";
+const TOOLS_UNTRUSTED: &str = "Tools: Read, Grep, and Glob, limited to the worktree and the run directory files named here. No shell and no network.";
+const TOOLS_TRUSTED_FINDER: &str = "Tools: Read, Grep, and Glob (limited to the worktree and the run directory files named here), and Bash with the user's local credentials and network access. Run Bash inside the worktree `{worktree}` only.";
+const TOOLS_TRUSTED_REVIEWER: &str = "Tools: Read, Grep, and Glob, limited to the worktree and the run directory files named here. No shell and no network.";
 
 fn render(template: &str, root: &Path, trust: Trust, writes: &[&str]) -> String {
     let report = root.join("report.md");
     let review = root.join("review.json");
     let worktree = root.join("worktree");
-    let tools = match trust {
-        Trust::Untrusted => TOOLS_UNTRUSTED,
-        Trust::Trusted => TOOLS_TRUSTED,
+    // Only the finder gets Bash, and only under `trusted`.
+    let finder = writes == ["report.md"];
+    let tools = match (trust, finder) {
+        (Trust::Trusted, true) => TOOLS_TRUSTED_FINDER,
+        (Trust::Trusted, false) => TOOLS_TRUSTED_REVIEWER,
+        (Trust::Untrusted, _) => TOOLS_UNTRUSTED,
     };
-    let targets: Vec<String> = writes.iter().map(|w| root.join(w).display().to_string()).collect();
+    let targets: Vec<String> = writes
+        .iter()
+        .map(|w| root.join(w).display().to_string())
+        .collect();
     let tools = format!(
         "{tools}\nYou may write only to {}. Everything else is read-only.",
         targets.join(" and ")
@@ -261,7 +268,13 @@ impl RunDir {
         )?;
         self.put(
             "reviewer.prompt.md",
-            render(REVIEWER_TEMPLATE, &self.root, trust, &["report.md", "review.json"]).as_bytes(),
+            render(
+                REVIEWER_TEMPLATE,
+                &self.root,
+                trust,
+                &["report.md", "review.json"],
+            )
+            .as_bytes(),
         )
     }
 }
@@ -391,12 +404,12 @@ mod tests {
     }
 
     #[test]
-    fn trusted_prompts_include_bash_in_worktree() {
+    fn only_the_trusted_finder_prompt_mentions_bash() {
         let (f, r, run, _t) = prompts(Trust::Trusted);
         let wt = run.worktree().display().to_string();
+        assert!(f.contains("Bash") && f.contains(&wt));
+        assert!(!r.contains("Bash"));
         for p in [&f, &r] {
-            assert!(p.contains("Bash"));
-            assert!(p.contains(&wt));
             assert!(p.contains("You may write only to"));
         }
     }

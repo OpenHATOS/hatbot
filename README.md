@@ -64,7 +64,7 @@ Per host, under `[hosts.<name>]`:
 | `web_base_url` | yes | Used to build the review URL that is printed |
 | `app_id` | yes | The App's id on that host |
 | `private_key_path` | yes | Path to the App's PEM key |
-| `app_slug` | to post | The App's slug; needed to recognise its own earlier reviews |
+| `app_slug` | yes | The App's slug (its bot user is `<slug>[bot]`); needed to recognise its own earlier reviews. hatbot fails at startup without it |
 | `ca_bundle` | no | Extra trusted CA certificates for that host |
 | `installation_id` | no | Skips the per-repo installation lookup |
 | `allow_approve` | no | Default `true`. Set `false` to stop the reviewer from choosing `APPROVE` |
@@ -98,9 +98,18 @@ if the PR head moved while the review ran (the run is marked stale).
 
 ### What `--trust` allows
 
-- `untrusted`: the stages can use Read, Grep, and Glob only. No shell.
-- `trusted`: also allows Bash, so the stages can run the project's tests and
-  linters. Use it only for code you are willing to execute.
+- `untrusted`: no network and no shell. The stages get Read, Grep, and Glob
+  limited to the worktree and their own run-directory files, plus Write to
+  their output files. The built-in tool list is restricted, so Bash,
+  WebFetch, and WebSearch are not available at all.
+- `trusted`: the stage 1 finder also gets Bash, with network access and your
+  local credentials, so it can run the project's tests and linters. Use it
+  only for code you are willing to execute. Stage 2 never gets Bash.
+
+Under both levels hatbot starts Claude Code with no user, project, or local
+settings, no MCP servers, and hooks disabled, so a PR cannot add its own. The
+App private keys, `~/.config/hatbot`, `~/.ssh`, and `~/.config/gh` are denied
+to the stages.
 
 Stage 2 can additionally write its own two output files and nothing else.
 

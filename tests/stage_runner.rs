@@ -75,6 +75,7 @@ fn spec(root: &Path, kind: StageKind, trust: Trust) -> StageSpec {
         model: Some("sonnet".into()),
         trust,
         allowed_writes: default_allowed_writes(kind, &rd),
+        deny_read: vec!["/keys/app.pem".into(), "/home/u/.ssh/**".into()],
     }
 }
 
@@ -99,14 +100,99 @@ fn untrusted_tools_are_read_only() {
 }
 
 #[test]
-fn trusted_adds_bash_and_nobody_gets_write_in_list() {
+fn only_the_trusted_finder_gets_bash_and_nobody_gets_write_or_web() {
     for kind in [StageKind::Finder, StageKind::Reviewer] {
-        let t = allowed_tools(kind, Trust::Trusted);
-        assert!(t.contains(&"Bash"));
-        assert!(
-            !t.iter()
-                .any(|x| x.starts_with("Write") || x.starts_with("Edit"))
-        );
+        for trust in [Trust::Untrusted, Trust::Trusted] {
+            let t = allowed_tools(kind, trust);
+            let want_bash = kind == StageKind::Finder && trust == Trust::Trusted;
+            assert_eq!(t.contains(&"Bash"), want_bash, "{kind:?} {trust:?}");
+            assert!(!t.iter().any(|x| {
+                x.starts_with("Write") || x.starts_with("Edit") || x.starts_with("Web")
+            }));
+        }
+    }
+}
+
+fn script_argv(tmp: &Path, s: &StageSpec) -> Vec<String> {
+    let (hc, _) = make_hc(tmp, true, 0);
+    run_stage(&hc, s).unwrap();
+    lines(tmp.join("claude.argv"))
+}
+
+fn settings_json(s: &StageSpec) -> serde_json::Value {
+    let path = s
+        .output
+        .parent()
+        .unwrap()
+        .join(format!("{}.settings.json", s.kind.as_str()));
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn strings(v: &serde_json::Value) -> Vec<String> {
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn isolation_flags_and_settings_are_present() {
+    let tmp = tempfile::tempdir().unwrap();
+    let s = spec(tmp.path(), StageKind::Finder, Trust::Untrusted);
+    let argv = script_argv(tmp.path(), &s);
+    let val = |flag: &str| argv[argv.iter().position(|a| a == flag).unwrap() + 1].clone();
+    // An empty value loads no settings sources.
+    assert_eq!(val("--setting-sources"), "");
+    assert!(argv.contains(&"--strict-mcp-config".to_string()));
+    assert!(!argv.contains(&"--mcp-config".to_string()));
+    assert_eq!(val("--tools"), "Read,Grep,Glob,Write");
+    let settings = settings_json(&s);
+    assert_eq!(settings["disableAllHooks"], true);
+}
+
+#[test]
+fn untrusted_stage_has_no_bash_or_web_in_tools_flag() {
+    let tmp = tempfile::tempdir().unwrap();
+    let s = spec(tmp.path(), StageKind::Finder, Trust::Untrusted);
+    let argv = script_argv(tmp.path(), &s);
+    let tools = argv[argv.iter().position(|a| a == "--tools").unwrap() + 1].clone();
+    assert!(!tools.contains("Bash") && !tools.contains("Web"), "{tools}");
+}
+
+#[test]
+fn trusted_reviewer_still_has_no_bash() {
+    let tmp = tempfile::tempdir().unwrap();
+    let s = spec(tmp.path(), StageKind::Reviewer, Trust::Trusted);
+    let argv = script_argv(tmp.path(), &s);
+    let tools = argv[argv.iter().position(|a| a == "--tools").unwrap() + 1].clone();
+    assert_eq!(tools, "Read,Grep,Glob,Write");
+    assert!(!strings(&settings_json(&s)["permissions"]["allow"]).contains(&"Bash".to_string()));
+}
+
+#[test]
+fn bare_read_tools_are_never_allowed_and_secrets_are_denied() {
+    let tmp = tempfile::tempdir().unwrap();
+    for trust in [Trust::Untrusted, Trust::Trusted] {
+        let s = spec(tmp.path(), StageKind::Finder, trust);
+        let argv = script_argv(tmp.path(), &s);
+        let flag = argv[argv.iter().position(|a| a == "--allowed-tools").unwrap() + 1].clone();
+        let settings = settings_json(&s);
+        let allow = strings(&settings["permissions"]["allow"]);
+        let deny = strings(&settings["permissions"]["deny"]);
+        for bare in ["Read", "Grep", "Glob"] {
+            assert!(!allow.contains(&bare.to_string()), "{allow:?}");
+            assert!(!flag.split(',').any(|r| r == bare), "{flag}");
+        }
+        let wt = format!("(/{}/**)", s.cwd.display());
+        for tool in ["Read", "Grep", "Glob"] {
+            assert!(allow.contains(&format!("{tool}{wt}")), "{allow:?}");
+        }
+        for p in ["/keys/app.pem", "/home/u/.ssh/**"] {
+            for tool in ["Read", "Grep", "Glob"] {
+                assert!(deny.contains(&format!("{tool}(/{p})")), "{deny:?}");
+            }
+        }
     }
 }
 
@@ -198,7 +284,10 @@ fn prompt_goes_through_stdin_even_with_hostile_path() {
     let val = |flag: &str| argv[argv.iter().position(|a| a == flag).unwrap() + 1].clone();
     assert_eq!(val("--permission-mode"), "dontAsk");
     assert_eq!(val("--model"), "sonnet");
-    assert_eq!(val("--allowed-tools"), "Read,Grep,Glob,Bash");
+    assert!(
+        !val("--allowed-tools").contains("Bash"),
+        "reviewer has no Bash"
+    );
     assert_eq!(val("--add-dir"), s.cwd.display().to_string());
     let settings: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(val("--settings")).unwrap()).unwrap();
@@ -208,7 +297,7 @@ fn prompt_goes_through_stdin_even_with_hostile_path() {
         .iter()
         .map(|v| v.as_str().unwrap().to_string())
         .collect();
-    assert_eq!(settings.as_object().unwrap().len(), 1);
+    assert_eq!(settings.as_object().unwrap().len(), 2);
     for w in &s.allowed_writes {
         assert!(
             allow.contains(&format!("Write(/{})", w.display())),
@@ -216,7 +305,7 @@ fn prompt_goes_through_stdin_even_with_hostile_path() {
         );
     }
     assert_eq!(allow.iter().filter(|a| a.starts_with("Write")).count(), 2);
-    assert!(allow.contains(&"Bash".to_string()));
+    assert!(!allow.contains(&"Bash".to_string()));
 }
 
 #[test]
@@ -342,6 +431,7 @@ fn settings_grant_read_on_exact_input_files() {
             format!("Read(/{})", root.join("context.json").display()),
             format!("Read(/{})", root.join("diff.patch").display()),
             format!("Read(/{})", s.prompt_file.display()),
+            format!("Read(/{}/**)", s.cwd.display()),
         ];
         if kind == StageKind::Reviewer {
             want.push(format!("Read(/{})", root.join("report.md").display()));

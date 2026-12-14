@@ -449,6 +449,9 @@ async fn prepare_and_review(
             model,
             trust: args.trust,
             allowed_writes: default_allowed_writes(kind, rd),
+            deny_read: crate::stage::default_deny_read(
+                cfg.hosts.values().map(|h| h.private_key_path.as_path()),
+            ),
         };
         let file = if kind == StageKind::Finder {
             "report.md"
