@@ -538,7 +538,7 @@ async fn quoted_review_values_are_not_stored_in_the_error_column() {
 }
 
 #[tokio::test]
-async fn startup_sweep_marks_older_running_rows_interrupted() {
+async fn startup_sweep_leaves_a_fresh_running_row_alone() {
     let env = setup(DIFF.into(), Some(REVIEW_JSON), true).await;
     let store = Store::open_in_memory().unwrap();
     let old = store
@@ -562,11 +562,8 @@ async fn startup_sweep_marks_older_running_rows_interrupted() {
     )
     .await
     .unwrap();
-    assert_eq!(status_of(&store, old), "failed");
-    assert_eq!(
-        store.run_error(old).unwrap().as_deref(),
-        Some("interrupted")
-    );
+    // Another live hatbot's row is recent, so it is not swept (old rows are: see store tests).
+    assert_eq!(status_of(&store, old), "running");
 }
 
 #[tokio::test]

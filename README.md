@@ -115,6 +115,10 @@ Stage 2 can additionally write its own two output files and nothing else.
 
 ## Where things live
 
+One hatbot process per database is expected. At startup hatbot marks runs (and stages)
+that have been `running` for more than 5 hours as `failed` ("interrupted"), on the
+assumption that their process died.
+
 - Database: `~/.local/share/hatbot/hatbot.db` (SQLite). Set `HATBOT_DB` to
   use another path. It records runs, stages, and what was posted. It stores
   no tokens, keys, diffs, or report contents.

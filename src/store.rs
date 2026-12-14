@@ -317,13 +317,24 @@ impl Store {
         Ok(())
     }
 
-    /// Mark every `running` row `failed` with the error "interrupted". Called before a new
-    /// run starts, so rows left by a killed process do not stay `running` forever.
+    /// Mark `running` rows older than 5 hours (and their `running` stages) `failed` with the
+    /// error "interrupted". Called before a new run starts, so rows left by a killed process do
+    /// not stay `running` forever, while a concurrent live run is left alone. Returns the
+    /// number of runs swept.
     pub fn sweep_interrupted(&self) -> Result<usize> {
+        let now = chrono::Utc::now();
+        let cutoff = (now - chrono::Duration::hours(5)).to_rfc3339();
+        let finished = now.to_rfc3339();
+        // RFC3339 UTC text from `now()` has a fixed shape, so text comparison orders by time.
+        self.conn.execute(
+            "UPDATE stages SET status = 'failed', finished_at = ?1
+             WHERE status = 'running' AND started_at < ?2",
+            params![finished, cutoff],
+        )?;
         Ok(self.conn.execute(
             "UPDATE runs SET status = 'failed', error = 'interrupted', finished_at = ?1
-             WHERE status = 'running'",
-            [now()],
+             WHERE status = 'running' AND started_at < ?2",
+            params![finished, cutoff],
         )?)
     }
 
@@ -553,15 +564,45 @@ mod tests {
     }
 
     #[test]
-    fn sweep_marks_running_rows_failed_as_interrupted() {
+    fn sweep_fails_only_old_running_rows_and_their_stages() {
         let s = Store::open_in_memory().unwrap();
-        let a = s.insert_run(&new_run("A")).unwrap();
-        let b = s.insert_run(&new_run("B")).unwrap();
-        s.set_run_status(b, RunStatus::Posted, None).unwrap();
+        let old = s.insert_run(&new_run("A")).unwrap();
+        let fresh = s.insert_run(&new_run("B")).unwrap();
+        let posted = s.insert_run(&new_run("C")).unwrap();
+        s.set_run_status(posted, RunStatus::Posted, None).unwrap();
+        let old_stage = s.insert_stage(old, StageKind::Finder, None).unwrap();
+        let fresh_stage = s.insert_stage(fresh, StageKind::Finder, None).unwrap();
+        let long_ago = (chrono::Utc::now() - chrono::Duration::hours(6)).to_rfc3339();
+        s.conn
+            .execute(
+                "UPDATE runs SET started_at = ?1 WHERE id = ?2",
+                params![long_ago, old],
+            )
+            .unwrap();
+        s.conn
+            .execute(
+                "UPDATE stages SET started_at = ?1 WHERE id = ?2",
+                params![long_ago, old_stage],
+            )
+            .unwrap();
         assert_eq!(s.sweep_interrupted().unwrap(), 1);
-        assert_eq!(s.run_status(a).unwrap(), "failed");
-        assert_eq!(s.run_error(a).unwrap().as_deref(), Some("interrupted"));
-        assert_eq!(s.run_status(b).unwrap(), "posted");
+        assert_eq!(s.run_status(old).unwrap(), "failed");
+        assert_eq!(s.run_error(old).unwrap().as_deref(), Some("interrupted"));
+        assert_eq!(
+            s.run_status(fresh).unwrap(),
+            "running",
+            "fresh row must be left alone"
+        );
+        assert_eq!(s.run_status(posted).unwrap(), "posted");
+        let stage_status = |id: i64| -> String {
+            s.conn
+                .query_row("SELECT status FROM stages WHERE id = ?1", [id], |r| {
+                    r.get(0)
+                })
+                .unwrap()
+        };
+        assert_eq!(stage_status(old_stage), "failed");
+        assert_eq!(stage_status(fresh_stage), "running");
     }
 
     #[test]
