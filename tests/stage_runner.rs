@@ -41,7 +41,7 @@ fn make_hc_with(
     std::fs::write(
         &hc,
         format!(
-            "#!/bin/sh\n{}export FAKE_HC_LOG='{}' FAKE_HC_EXEC={} FAKE_HC_EXIT={}\nPATH='{}':\"$PATH\"\nexec '{}' \"$@\"\n",
+            "#!/bin/sh\necho STDOUT-NOISE-FROM-HC\n{}export FAKE_HC_LOG='{}' FAKE_HC_EXEC={} FAKE_HC_EXIT={}\nPATH='{}':\"$PATH\"\nexec '{}' \"$@\"\n",
             if inject {
                 "export GH_TOKEN=tok1 GITHUB_TOKEN=tok2 HATBOT_DB=/d HATBOT_CONFIG=/c\n"
             } else {
@@ -456,4 +456,51 @@ fn script_unsets_token_vars_even_if_hc_injects_them() {
     }
     assert!(!env.contains("tok1") && !env.contains("tok2"));
     assert!(env.lines().any(|l| l.starts_with("PATH=")));
+}
+
+#[test]
+fn terminal_is_the_name_passed_to_hc_not_its_stdout() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (hc, log) = make_hc(tmp.path(), true, 0);
+    let s = spec(tmp.path(), StageKind::Finder, Trust::Untrusted);
+    let res = run_stage(&hc, &s).unwrap();
+    let argv = lines(PathBuf::from(format!("{}.argv", log.display())));
+    let i = argv
+        .iter()
+        .position(|a| a == "--name")
+        .expect("--name passed");
+    assert!(
+        i < argv.iter().position(|a| a == "--").unwrap(),
+        "--name is an hc option"
+    );
+    let name = &argv[i + 1];
+    assert_eq!(name, "hatbot-run1-finder");
+    assert_eq!(&res.terminal, name);
+    assert!(!res.terminal.contains("STDOUT-NOISE"));
+}
+
+#[test]
+fn long_run_ids_give_a_valid_unique_short_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (hc, log) = make_hc(tmp.path(), true, 0);
+    let rd = RunDir::create(tmp.path(), "20261214T120000Z-AB12CD34").unwrap();
+    std::fs::create_dir_all(rd.worktree()).unwrap();
+    let mut s = spec(tmp.path(), StageKind::Reviewer, Trust::Untrusted);
+    s.cwd = rd.worktree();
+    s.output = rd.review();
+    s.prompt_file = rd.root.join("reviewer.prompt.md");
+    std::fs::write(&s.prompt_file, "x").unwrap();
+    let res = run_stage(&hc, &s).unwrap();
+    let _ = log;
+    assert!(res.terminal.len() <= 32, "{}", res.terminal);
+    assert!(
+        res.terminal.ends_with("ab12cd34-reviewer"),
+        "{}",
+        res.terminal
+    );
+    assert!(
+        res.terminal
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+    );
 }

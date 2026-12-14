@@ -235,9 +235,34 @@ fn read_grants(spec: &StageSpec) -> Vec<PathBuf> {
     r
 }
 
+/// `hc run --name` value: `hatbot-<run id tail>-<stage>`, lowercased to `a-z0-9-_` and at most
+/// 32 chars. Only the tail of the run id is kept (it ends in the random part, so it stays unique).
+fn hc_name(spec: &StageSpec) -> String {
+    let id: String = run_root(spec)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let prefix = "hatbot-";
+    let suffix = format!("-{}", spec.kind.as_str());
+    let room = 32usize.saturating_sub(prefix.len() + suffix.len());
+    let start = id.len().saturating_sub(room);
+    format!("{prefix}{}{suffix}", &id[start..])
+}
+
 fn build_command(hc: &Path, spec: &StageSpec, settings: &Path) -> Command {
     let mut cmd = Command::new(hc);
     cmd.arg("run")
+        .arg("--name")
+        .arg(hc_name(spec))
         .arg("--cwd")
         .arg(&spec.cwd)
         .arg("--timeout")
@@ -295,7 +320,7 @@ pub fn run_stage(hc: &Path, spec: &StageSpec) -> Result<StageResult, StageError>
         return Err(StageError::ClaudeFailed { code });
     }
     Ok(StageResult {
-        terminal: String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        terminal: hc_name(spec),
         output_exists: spec.output.exists(),
     })
 }

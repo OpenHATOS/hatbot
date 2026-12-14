@@ -473,9 +473,7 @@ async fn prepare_and_review(
         };
         let usable = match run_stage(hc, &spec) {
             Ok(r) => {
-                if !r.terminal.is_empty() {
-                    let _ = store.set_stage_terminal(stage_id, &r.terminal);
-                }
+                let _ = store.set_stage_terminal(stage_id, &r.terminal);
                 r.output_exists
                     && std::fs::metadata(&output)
                         .map(|m| m.len() > 0)
