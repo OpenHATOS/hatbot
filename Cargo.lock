@@ -796,6 +796,7 @@ dependencies = [
  "clap",
  "directories",
  "jsonwebtoken",
+ "rand",
  "reqwest",
  "rusqlite",
  "serde",

@@ -147,6 +147,11 @@ fn now() -> String {
     chrono::Utc::now().to_rfc3339()
 }
 
+/// `$HOME/.local/share/hatbot/hatbot.db`, built from the home directory.
+pub fn default_db_path() -> Option<PathBuf> {
+    directories::BaseDirs::new().map(|d| d.home_dir().join(".local/share/hatbot/hatbot.db"))
+}
+
 fn path_text(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
@@ -466,5 +471,12 @@ mod tests {
         Store::open(&p).unwrap();
         assert!(p.exists());
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn default_db_path_is_under_home_local_share() {
+        let p = default_db_path().expect("home dir");
+        let home = directories::BaseDirs::new().unwrap().home_dir().to_path_buf();
+        assert_eq!(p, home.join(".local/share/hatbot/hatbot.db"));
     }
 }
