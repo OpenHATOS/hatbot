@@ -178,7 +178,12 @@ fn next_link(resp: &Response) -> Option<String> {
         if !params.contains("rel=\"next\"") {
             return None;
         }
-        Some(url.trim().trim_start_matches('<').trim_end_matches('>').to_string())
+        Some(
+            url.trim()
+                .trim_start_matches('<')
+                .trim_end_matches('>')
+                .to_string(),
+        )
     })
 }
 
@@ -195,7 +200,13 @@ impl GithubClient {
 
     fn pull_url(&self, t: &Target, tail: &[&str]) -> Result<Url> {
         let number = t.number.to_string();
-        let mut segs = vec!["repos", t.owner.as_str(), t.repo.as_str(), "pulls", number.as_str()];
+        let mut segs = vec![
+            "repos",
+            t.owner.as_str(),
+            t.repo.as_str(),
+            "pulls",
+            number.as_str(),
+        ];
         segs.extend_from_slice(tail);
         self.rest_url(&segs)
     }
@@ -260,7 +271,11 @@ impl GithubClient {
 
     pub async fn pull(&self, t: &Target) -> Result<PullInfo> {
         let url = self.pull_url(t, &[])?;
-        let raw: RawPull = self.send(self.request(Method::GET, url)).await?.json().await?;
+        let raw: RawPull = self
+            .send(self.request(Method::GET, url))
+            .await?
+            .json()
+            .await?;
         let head_repo_fork = match (&raw.head.repo, &raw.base.repo) {
             (Some(h), Some(b)) => h.full_name != b.full_name,
             _ => true,
@@ -299,7 +314,9 @@ impl GithubClient {
         let req = self.request_accepting(Method::GET, url, "application/vnd.github.raw+json");
         match self.send(req).await {
             Ok(resp) => Ok(Some(resp.text().await?)),
-            Err(GithubError::Status { code, .. }) if code == StatusCode::NOT_FOUND.as_u16() => Ok(None),
+            Err(GithubError::Status { code, .. }) if code == StatusCode::NOT_FOUND.as_u16() => {
+                Ok(None)
+            }
             Err(e) => Err(e),
         }
     }
@@ -348,7 +365,11 @@ impl GithubClient {
             id: u64,
         }
         let url = self.rest_url(&["users", &format!("{app_slug}[bot]")])?;
-        let r: Resp = self.send(self.request(Method::GET, url)).await?.json().await?;
+        let r: Resp = self
+            .send(self.request(Method::GET, url))
+            .await?
+            .json()
+            .await?;
         Ok(r.id)
     }
 

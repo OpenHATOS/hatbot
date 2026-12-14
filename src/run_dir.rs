@@ -395,7 +395,12 @@ mod tests {
         run.write_context(&ctx(vec![], vec![])).unwrap();
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&run.root), 0o700);
-        for f in ["diff.patch", "finder.prompt.md", "reviewer.prompt.md", "context.json"] {
+        for f in [
+            "diff.patch",
+            "finder.prompt.md",
+            "reviewer.prompt.md",
+            "context.json",
+        ] {
             assert_eq!(mode(&run.root.join(f)), 0o600, "{f}");
         }
     }

@@ -325,7 +325,10 @@ mod tests {
     fn app_slug_is_required_on_load() {
         let src = one_host("https://api.github.com").replace("app_slug = \"my-app\"\n", "");
         let err = Config::parse(&src, Path::new("t.toml")).unwrap_err();
-        assert!(err.to_string().contains("hosts.h.app_slug is required"), "{err}");
+        assert!(
+            err.to_string().contains("hosts.h.app_slug is required"),
+            "{err}"
+        );
         let blank = one_host("https://api.github.com").replace("my-app", " ");
         assert!(Config::parse(&blank, Path::new("t.toml")).is_err());
         let cfg = Config::parse(&one_host("https://api.github.com"), Path::new("t.toml")).unwrap();

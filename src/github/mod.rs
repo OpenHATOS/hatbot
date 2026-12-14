@@ -6,7 +6,9 @@ use std::fmt;
 
 use url::Url;
 
-pub use api::{ChangedFile, GithubError, IssueComment, PullInfo, ReviewCommentWire, ReviewInfo, ReviewPayload};
+pub use api::{
+    ChangedFile, GithubError, IssueComment, PullInfo, ReviewCommentWire, ReviewInfo, ReviewPayload,
+};
 pub use graphql::ThreadInfo;
 
 /// A GitHub REST and GraphQL client bound to one installation token.
@@ -53,7 +55,14 @@ pub fn graphql_url(api_base: &Url) -> Url {
     let path = url.path().to_string();
     let new_path = match path.strip_suffix("/api/v3/") {
         Some(prefix) => format!("{prefix}/api/graphql"),
-        None => format!("{}graphql", if path.ends_with('/') { path } else { format!("{path}/") }),
+        None => format!(
+            "{}graphql",
+            if path.ends_with('/') {
+                path
+            } else {
+                format!("{path}/")
+            }
+        ),
     };
     url.set_path(&new_path);
     url

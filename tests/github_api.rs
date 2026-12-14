@@ -1,5 +1,5 @@
-use hatbot::github::api::{GithubError, ReviewCommentWire, ReviewPayload};
 use hatbot::github::GithubClient;
+use hatbot::github::api::{GithubError, ReviewCommentWire, ReviewPayload};
 use hatbot::target::Target;
 use serde_json::json;
 use url::Url;
@@ -38,11 +38,17 @@ async fn pull_maps_head_sha_and_fork_flag() {
         })))
         .mount(&server)
         .await;
-    let p = client(&format!("{}/", server.uri())).pull(&target()).await.unwrap();
+    let p = client(&format!("{}/", server.uri()))
+        .pull(&target())
+        .await
+        .unwrap();
     assert_eq!(p.title, "T");
     assert_eq!(p.body, "");
     assert_eq!((p.head_sha.as_str(), p.base_sha.as_str()), ("h1", "b1"));
-    assert_eq!((p.user_login.as_str(), p.user_type.as_str()), ("octo", "User"));
+    assert_eq!(
+        (p.user_login.as_str(), p.user_type.as_str()),
+        ("octo", "User")
+    );
     assert_eq!((p.changed_files, p.changed_lines), (3, 14));
     assert!(p.head_repo_fork);
 }
@@ -61,7 +67,10 @@ async fn same_repo_pull_is_not_fork() {
         })))
         .mount(&server)
         .await;
-    let p = client(&format!("{}/", server.uri())).pull(&target()).await.unwrap();
+    let p = client(&format!("{}/", server.uri()))
+        .pull(&target())
+        .await
+        .unwrap();
     assert!(!p.head_repo_fork);
 }
 
@@ -74,14 +83,20 @@ async fn diff_sends_diff_accept_header() {
         .respond_with(ResponseTemplate::new(200).set_body_string("diff --git a b"))
         .mount(&server)
         .await;
-    let d = client(&format!("{}/", server.uri())).diff(&target()).await.unwrap();
+    let d = client(&format!("{}/", server.uri()))
+        .diff(&target())
+        .await
+        .unwrap();
     assert_eq!(d, "diff --git a b");
 }
 
 #[tokio::test]
 async fn files_follow_pagination() {
     let server = MockServer::start().await;
-    let next = format!("<{}/repos/acme/app/pulls/7/files?page=2>; rel=\"next\"", server.uri());
+    let next = format!(
+        "<{}/repos/acme/app/pulls/7/files?page=2>; rel=\"next\"",
+        server.uri()
+    );
     Mock::given(method("GET"))
         .and(path("/repos/acme/app/pulls/7/files"))
         .and(query_param("page", "2"))
@@ -101,7 +116,10 @@ async fn files_follow_pagination() {
         )
         .mount(&server)
         .await;
-    let files = client(&format!("{}/", server.uri())).files(&target()).await.unwrap();
+    let files = client(&format!("{}/", server.uri()))
+        .files(&target())
+        .await
+        .unwrap();
     let paths: Vec<_> = files.iter().map(|f| f.path.as_str()).collect();
     assert_eq!(paths, ["a.rs", "b.rs"]);
     assert_eq!(files[0].patch.as_deref(), Some("@@ -1 +1 @@"));
@@ -111,7 +129,10 @@ async fn files_follow_pagination() {
 #[tokio::test]
 async fn reviews_follow_pagination() {
     let server = MockServer::start().await;
-    let next = format!("<{}/repos/acme/app/pulls/7/reviews?page=2>; rel=\"next\"", server.uri());
+    let next = format!(
+        "<{}/repos/acme/app/pulls/7/reviews?page=2>; rel=\"next\"",
+        server.uri()
+    );
     Mock::given(method("GET"))
         .and(path("/repos/acme/app/pulls/7/reviews"))
         .and(query_param("page", "2"))
@@ -127,7 +148,10 @@ async fn reviews_follow_pagination() {
         )
         .mount(&server)
         .await;
-    let rs = client(&format!("{}/", server.uri())).reviews(&target()).await.unwrap();
+    let rs = client(&format!("{}/", server.uri()))
+        .reviews(&target())
+        .await
+        .unwrap();
     assert_eq!(rs.iter().map(|r| r.id).collect::<Vec<_>>(), [1, 2]);
     assert_eq!((rs[0].user_id, rs[0].user_type.as_str()), (99, "Bot"));
 }
@@ -144,7 +168,10 @@ async fn pagination_refuses_cross_origin_next_link() {
         )
         .mount(&server)
         .await;
-    let err = client(&format!("{}/", server.uri())).files(&target()).await.unwrap_err();
+    let err = client(&format!("{}/", server.uri()))
+        .files(&target())
+        .await
+        .unwrap_err();
     assert!(matches!(err, GithubError::CrossOriginLink(_)), "{err:?}");
 }
 
@@ -165,13 +192,20 @@ async fn file_at_returns_content_and_none_on_404() {
         .await;
     let c = client(&format!("{}/", server.uri()));
     assert_eq!(
-        c.file_at(&target(), "src/a b.rs", "sha1").await.unwrap().as_deref(),
+        c.file_at(&target(), "src/a b.rs", "sha1")
+            .await
+            .unwrap()
+            .as_deref(),
         Some("fn main() {}")
     );
     assert_eq!(c.file_at(&target(), "gone.rs", "sha1").await.unwrap(), None);
 }
 
-fn threads_page(has_next: bool, cursor: Option<&str>, nodes: serde_json::Value) -> serde_json::Value {
+fn threads_page(
+    has_next: bool,
+    cursor: Option<&str>,
+    nodes: serde_json::Value,
+) -> serde_json::Value {
     json!({"data": {"repository": {"pullRequest": {"reviewThreads": {
         "pageInfo": {"hasNextPage": has_next, "endCursor": cursor},
         "nodes": nodes
@@ -196,7 +230,10 @@ async fn review_threads_map_resolved_and_outdated() {
         )))
         .mount(&server)
         .await;
-    let ts = client(&format!("{}/", server.uri())).review_threads(&target()).await.unwrap();
+    let ts = client(&format!("{}/", server.uri()))
+        .review_threads(&target())
+        .await
+        .unwrap();
     assert_eq!(ts.len(), 2);
     assert_eq!(ts[0].path, "a.rs");
     assert_eq!(ts[0].line, Some(5));
@@ -209,28 +246,49 @@ async fn review_threads_map_resolved_and_outdated() {
 #[tokio::test]
 async fn review_threads_page_on_has_next_page() {
     let server = MockServer::start().await;
-    let node = |p: &str| json!({"isResolved": false, "isOutdated": false, "path": p, "line": 1,
-                                "comments": {"nodes": []}});
+    let node = |p: &str| {
+        json!({"isResolved": false, "isOutdated": false, "path": p, "line": 1,
+                                "comments": {"nodes": []}})
+    };
     Mock::given(method("POST"))
         .and(path("/graphql"))
-        .and(wiremock::matchers::body_string_contains("\"cursor\":\"c1\""))
-        .respond_with(ResponseTemplate::new(200).set_body_json(threads_page(false, None, json!([node("two.rs")]))))
+        .and(wiremock::matchers::body_string_contains(
+            "\"cursor\":\"c1\"",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(threads_page(
+            false,
+            None,
+            json!([node("two.rs")]),
+        )))
         .mount(&server)
         .await;
     Mock::given(method("POST"))
         .and(path("/graphql"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(threads_page(true, Some("c1"), json!([node("one.rs")]))))
+        .respond_with(ResponseTemplate::new(200).set_body_json(threads_page(
+            true,
+            Some("c1"),
+            json!([node("one.rs")]),
+        )))
         .mount(&server)
         .await;
-    let ts = client(&format!("{}/", server.uri())).review_threads(&target()).await.unwrap();
-    assert_eq!(ts.iter().map(|t| t.path.as_str()).collect::<Vec<_>>(), ["one.rs", "two.rs"]);
+    let ts = client(&format!("{}/", server.uri()))
+        .review_threads(&target())
+        .await
+        .unwrap();
+    assert_eq!(
+        ts.iter().map(|t| t.path.as_str()).collect::<Vec<_>>(),
+        ["one.rs", "two.rs"]
+    );
 }
 
 #[tokio::test]
 async fn graphql_endpoint_for_ghes_and_dotcom_forms() {
     use hatbot::github::graphql_url;
     let u = |s: &str| Url::parse(s).unwrap();
-    assert_eq!(graphql_url(&u("https://api.github.com/")).as_str(), "https://api.github.com/graphql");
+    assert_eq!(
+        graphql_url(&u("https://api.github.com/")).as_str(),
+        "https://api.github.com/graphql"
+    );
     assert_eq!(
         graphql_url(&u("https://ghe.example.com/api/v3/")).as_str(),
         "https://ghe.example.com/api/graphql"
@@ -254,7 +312,11 @@ async fn ghes_prefixed_base_without_trailing_slash_is_normalised() {
         .await;
     Mock::given(method("POST"))
         .and(path("/api/graphql"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(threads_page(false, None, json!([]))))
+        .respond_with(ResponseTemplate::new(200).set_body_json(threads_page(
+            false,
+            None,
+            json!([]),
+        )))
         .expect(1)
         .mount(&server)
         .await;
@@ -273,8 +335,19 @@ async fn owner_and_repo_are_percent_encoded_in_paths() {
         .expect(1)
         .mount(&server)
         .await;
-    let t = Target { host: None, owner: "my org".into(), repo: "we/ird".into(), number: 7 };
-    assert_eq!(client(&format!("{}/", server.uri())).diff(&t).await.unwrap(), "D");
+    let t = Target {
+        host: None,
+        owner: "my org".into(),
+        repo: "we/ird".into(),
+        number: 7,
+    };
+    assert_eq!(
+        client(&format!("{}/", server.uri()))
+            .diff(&t)
+            .await
+            .unwrap(),
+        "D"
+    );
 }
 
 #[tokio::test]
@@ -285,7 +358,13 @@ async fn bot_user_id_looks_up_slug_bot_user() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": 4242})))
         .mount(&server)
         .await;
-    assert_eq!(client(&format!("{}/", server.uri())).bot_user_id("hatbot").await.unwrap(), 4242);
+    assert_eq!(
+        client(&format!("{}/", server.uri()))
+            .bot_user_id("hatbot")
+            .await
+            .unwrap(),
+        4242
+    );
 }
 
 #[tokio::test]
@@ -312,7 +391,10 @@ async fn post_review_sends_commit_id_and_comments() {
             body: "nit".into(),
         }],
     };
-    let r = client(&format!("{}/", server.uri())).post_review(&target(), &payload).await.unwrap();
+    let r = client(&format!("{}/", server.uri()))
+        .post_review(&target(), &payload)
+        .await
+        .unwrap();
     assert_eq!((r.id, r.commit_id.as_str()), (555, "abc123"));
 }
 
@@ -347,7 +429,8 @@ async fn error_message_is_surfaced_without_token() {
     Mock::given(method("POST"))
         .and(path("/repos/acme/app/pulls/7/reviews"))
         .respond_with(
-            ResponseTemplate::new(422).set_body_json(json!({"message": "Unprocessable: line must be part of the diff"})),
+            ResponseTemplate::new(422)
+                .set_body_json(json!({"message": "Unprocessable: line must be part of the diff"})),
         )
         .mount(&server)
         .await;
@@ -374,7 +457,10 @@ async fn error_message_is_surfaced_without_token() {
 #[tokio::test]
 async fn repeating_next_link_is_an_error_and_bounded() {
     let server = MockServer::start().await;
-    let next = format!("<{}/repos/acme/app/pulls/7/files?page=2>; rel=\"next\"", server.uri());
+    let next = format!(
+        "<{}/repos/acme/app/pulls/7/files?page=2>; rel=\"next\"",
+        server.uri()
+    );
     Mock::given(method("GET"))
         .and(path("/repos/acme/app/pulls/7/files"))
         .respond_with(
@@ -385,8 +471,14 @@ async fn repeating_next_link_is_an_error_and_bounded() {
         .expect(2)
         .mount(&server)
         .await;
-    let err = client(&format!("{}/", server.uri())).files(&target()).await.unwrap_err();
-    assert!(matches!(&err, GithubError::Malformed(m) if m.contains("repeat")), "{err:?}");
+    let err = client(&format!("{}/", server.uri()))
+        .files(&target())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, GithubError::Malformed(m) if m.contains("repeat")),
+        "{err:?}"
+    );
 }
 
 #[tokio::test]
@@ -396,20 +488,35 @@ async fn repeating_graphql_cursor_is_an_error_and_bounded() {
                       "comments": {"nodes": []}});
     Mock::given(method("POST"))
         .and(path("/graphql"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(threads_page(true, Some("c1"), json!([node]))))
+        .respond_with(ResponseTemplate::new(200).set_body_json(threads_page(
+            true,
+            Some("c1"),
+            json!([node]),
+        )))
         .expect(2)
         .mount(&server)
         .await;
-    let err = client(&format!("{}/", server.uri())).review_threads(&target()).await.unwrap_err();
-    assert!(matches!(&err, GithubError::Malformed(m) if m.contains("repeat")), "{err:?}");
+    let err = client(&format!("{}/", server.uri()))
+        .review_threads(&target())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, GithubError::Malformed(m) if m.contains("repeat")),
+        "{err:?}"
+    );
 }
 
 #[tokio::test]
 async fn issue_comments_follow_pagination() {
     let server = MockServer::start().await;
-    let next = format!("<{}/repos/acme/app/issues/7/comments?page=2>; rel=\"next\"", server.uri());
-    let comment = |id: u64, body: &str| json!({"id": id, "body": body, "html_url": format!("https://x/c/{id}"),
-        "user": {"login": "octo", "id": 5, "type": "User"}});
+    let next = format!(
+        "<{}/repos/acme/app/issues/7/comments?page=2>; rel=\"next\"",
+        server.uri()
+    );
+    let comment = |id: u64, body: &str| {
+        json!({"id": id, "body": body, "html_url": format!("https://x/c/{id}"),
+        "user": {"login": "octo", "id": 5, "type": "User"}})
+    };
     Mock::given(method("GET"))
         .and(path("/repos/acme/app/issues/7/comments"))
         .and(query_param("page", "2"))
@@ -425,7 +532,16 @@ async fn issue_comments_follow_pagination() {
         )
         .mount(&server)
         .await;
-    let cs = client(&format!("{}/", server.uri())).issue_comments(&target()).await.unwrap();
-    assert_eq!(cs.iter().map(|c| c.body.as_str()).collect::<Vec<_>>(), ["first", "second"]);
-    assert_eq!((cs[0].user_login.as_str(), cs[0].user_type.as_str()), ("octo", "User"));
+    let cs = client(&format!("{}/", server.uri()))
+        .issue_comments(&target())
+        .await
+        .unwrap();
+    assert_eq!(
+        cs.iter().map(|c| c.body.as_str()).collect::<Vec<_>>(),
+        ["first", "second"]
+    );
+    assert_eq!(
+        (cs[0].user_login.as_str(), cs[0].user_type.as_str()),
+        ("octo", "User")
+    );
 }

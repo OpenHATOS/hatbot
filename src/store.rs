@@ -454,7 +454,13 @@ mod tests {
     #[test]
     fn migrations_create_all_tables() {
         let s = Store::open_in_memory().unwrap();
-        for t in ["runs", "stages", "posted_reviews", "posted_comments", "hosts_seen"] {
+        for t in [
+            "runs",
+            "stages",
+            "posted_reviews",
+            "posted_comments",
+            "hosts_seen",
+        ] {
             assert!(s.table_exists(t).unwrap(), "missing table {t}");
         }
     }
@@ -466,7 +472,8 @@ mod tests {
         assert_eq!(s.run_status(id).unwrap(), "running");
         s.set_run_status(id, RunStatus::Posted, None).unwrap();
         assert_eq!(s.run_status(id).unwrap(), "posted");
-        s.set_run_status(id, RunStatus::Failed, Some("boom")).unwrap();
+        s.set_run_status(id, RunStatus::Failed, Some("boom"))
+            .unwrap();
         assert_eq!(s.run_status(id).unwrap(), "failed");
     }
 
@@ -475,8 +482,10 @@ mod tests {
         let s = Store::open_in_memory().unwrap();
         let run = s.insert_run(&new_run("aaa")).unwrap();
         let st = s.insert_stage(run, StageKind::Finder, Some("t1")).unwrap();
-        s.finish_stage(st, StageStatus::Done, Some(Path::new("/r.md")), None).unwrap();
-        s.record_posted_review(run, 99, "https://x/y", "COMMENT", 3).unwrap();
+        s.finish_stage(st, StageStatus::Done, Some(Path::new("/r.md")), None)
+            .unwrap();
+        s.record_posted_review(run, 99, "https://x/y", "COMMENT", 3)
+            .unwrap();
     }
 
     #[test]
@@ -503,12 +512,29 @@ mod tests {
     fn find_reviewed_head_matches_only_that_sha() {
         let s = Store::open_in_memory().unwrap();
         let id = s.insert_run(&new_run("A")).unwrap();
-        assert_eq!(s.find_reviewed_head("github.com", "o", "r", 7, "A").unwrap(), None);
+        assert_eq!(
+            s.find_reviewed_head("github.com", "o", "r", 7, "A")
+                .unwrap(),
+            None
+        );
         s.set_run_status(id, RunStatus::Reviewed, None).unwrap();
-        assert_eq!(s.find_reviewed_head("github.com", "o", "r", 7, "A").unwrap(), None, "reviewed must not count");
+        assert_eq!(
+            s.find_reviewed_head("github.com", "o", "r", 7, "A")
+                .unwrap(),
+            None,
+            "reviewed must not count"
+        );
         s.set_run_status(id, RunStatus::Posted, None).unwrap();
-        assert_eq!(s.find_reviewed_head("github.com", "o", "r", 7, "A").unwrap(), Some(id));
-        assert_eq!(s.find_reviewed_head("github.com", "o", "r", 7, "B").unwrap(), None);
+        assert_eq!(
+            s.find_reviewed_head("github.com", "o", "r", 7, "A")
+                .unwrap(),
+            Some(id)
+        );
+        assert_eq!(
+            s.find_reviewed_head("github.com", "o", "r", 7, "B")
+                .unwrap(),
+            None
+        );
     }
 
     #[test]
@@ -519,7 +545,9 @@ mod tests {
         s.set_stage_terminal(st, "term-1").unwrap();
         let got: String = s
             .conn
-            .query_row("SELECT terminal_id FROM stages WHERE id = ?1", [st], |r| r.get(0))
+            .query_row("SELECT terminal_id FROM stages WHERE id = ?1", [st], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(got, "term-1");
     }
@@ -548,7 +576,8 @@ mod tests {
             path: "a".into(),
             line: Some(1),
         };
-        s.record_posted(id, 9, "u", "COMMENT", &[(key.clone(), "h".into())]).unwrap();
+        s.record_posted(id, 9, "u", "COMMENT", &[(key.clone(), "h".into())])
+            .unwrap();
         assert!(s.posted_comment_exists(&key, "h").unwrap());
     }
 
@@ -564,7 +593,10 @@ mod tests {
     #[test]
     fn default_db_path_is_under_home_local_share() {
         let p = default_db_path().expect("home dir");
-        let home = directories::BaseDirs::new().unwrap().home_dir().to_path_buf();
+        let home = directories::BaseDirs::new()
+            .unwrap()
+            .home_dir()
+            .to_path_buf();
         assert_eq!(p, home.join(".local/share/hatbot/hatbot.db"));
     }
 }

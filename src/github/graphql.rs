@@ -122,7 +122,9 @@ impl GithubClient {
                 .data
                 .and_then(|d| d.repository)
                 .and_then(|r| r.pull_request)
-                .ok_or_else(|| GithubError::Malformed("pull request not found in GraphQL response".into()))?
+                .ok_or_else(|| {
+                    GithubError::Malformed("pull request not found in GraphQL response".into())
+                })?
                 .review_threads;
             out.extend(threads.nodes.into_iter().map(|n| ThreadInfo {
                 path: n.path,
@@ -131,7 +133,10 @@ impl GithubClient {
                 is_outdated: n.is_outdated,
                 comments: n.comments.nodes.into_iter().map(|c| c.body).collect(),
             }));
-            match (threads.page_info.has_next_page, threads.page_info.end_cursor) {
+            match (
+                threads.page_info.has_next_page,
+                threads.page_info.end_cursor,
+            ) {
                 (true, Some(c)) => {
                     if !seen.insert(c.clone()) {
                         return Err(GithubError::Malformed(format!(

@@ -124,7 +124,10 @@ async fn publish_inner(
     // GitHub accepted the review. From here a bookkeeping failure must not turn into a
     // `failed` run, because the review exists: warn and go on.
     if let Err(e) = store.set_run_status(run.id, RunStatus::Posted, None) {
-        eprintln!("warning: review posted ({}) but marking the run posted failed: {e}", posted.html_url);
+        eprintln!(
+            "warning: review posted ({}) but marking the run posted failed: {e}",
+            posted.html_url
+        );
     }
     let comments: Vec<(CommentKey, String)> = validated
         .payload_comments
@@ -141,8 +144,19 @@ async fn publish_inner(
             (key, body_sha256(&c.body))
         })
         .collect();
-    if let Err(e) = store.record_posted(run.id, posted.id, &posted.html_url, event.as_wire(), &comments) {
-        eprintln!("warning: review posted ({}) but recording it failed: {e}", posted.html_url);
+    if let Err(e) = store.record_posted(
+        run.id,
+        posted.id,
+        &posted.html_url,
+        event.as_wire(),
+        &comments,
+    ) {
+        eprintln!(
+            "warning: review posted ({}) but recording it failed: {e}",
+            posted.html_url
+        );
     }
-    Ok(PostOutcome::Posted { url: posted.html_url })
+    Ok(PostOutcome::Posted {
+        url: posted.html_url,
+    })
 }

@@ -77,7 +77,9 @@ pub enum ReviewError {
     ApproveNotAllowed,
     #[error("review summary is empty; every review needs a non-empty summary")]
     EmptySummary,
-    #[error("event REQUEST_CHANGES needs at least one comment or a non-empty summary naming the blocking issue")]
+    #[error(
+        "event REQUEST_CHANGES needs at least one comment or a non-empty summary naming the blocking issue"
+    )]
     RequestChangesEmpty,
 }
 
@@ -89,9 +91,16 @@ impl ReviewOutput {
             // serde can echo offending values, so only name a missing field
             // or the position; the full error stays in the source chain.
             let msg = e.to_string();
-            let detail = match msg.strip_prefix("missing field `").and_then(|r| r.split_once('`')) {
+            let detail = match msg
+                .strip_prefix("missing field `")
+                .and_then(|r| r.split_once('`'))
+            {
                 Some((field, _)) => format!("missing field `{field}`"),
-                None => format!("malformed JSON or wrong field type or value (line {}, column {})", e.line(), e.column()),
+                None => format!(
+                    "malformed JSON or wrong field type or value (line {}, column {})",
+                    e.line(),
+                    e.column()
+                ),
             };
             ReviewError::Parse { detail, source: e }
         })
@@ -298,19 +307,31 @@ pub fn validate(out: &ReviewOutput, ctx: &ValidationContext) -> Result<Validated
             .into_iter()
             .flatten()
             .filter(|t| t.line.is_none_or(|l| l == c.line))
-            .fold(None, |acc: Option<bool>, t| Some(acc.unwrap_or(true) && t.is_resolved));
+            .fold(None, |acc: Option<bool>, t| {
+                Some(acc.unwrap_or(true) && t.is_resolved)
+            });
         if let Some(all_resolved) = matched {
-            let reason = if all_resolved { DropReason::Resolved } else { DropReason::AlreadyDiscussed };
+            let reason = if all_resolved {
+                DropReason::Resolved
+            } else {
+                DropReason::AlreadyDiscussed
+            };
             v.dropped.push(Dropped { finding, reason });
         } else if (ctx.posted_hashes)(c) {
-            v.dropped.push(Dropped { finding, reason: DropReason::AlreadyDiscussed });
+            v.dropped.push(Dropped {
+                finding,
+                reason: DropReason::AlreadyDiscussed,
+            });
         } else if !ctx.diff_lines.contains(&c.path, c.side, c.line) {
             v.extra_notes.push(finding);
         } else {
             v.payload_comments.push(c.clone());
         }
     }
-    if out.event == Event::RequestChanges && v.payload_comments.is_empty() && out.summary.trim().is_empty() {
+    if out.event == Event::RequestChanges
+        && v.payload_comments.is_empty()
+        && out.summary.trim().is_empty()
+    {
         return Err(ReviewError::RequestChangesEmpty);
     }
     Ok(v)
@@ -323,41 +344,104 @@ mod tests {
     const DIFF: &str = "diff --git a/src/x.rs b/src/x.rs\n--- a/src/x.rs\n+++ b/src/x.rs\n@@ -1,3 +40,4 @@\n ctx\n-old\n+new1\n+new2\n ctx2\n";
 
     fn c(path: &str, line: u32) -> InlineComment {
-        InlineComment { path: path.into(), line, side: Side::Right, body: "b".into() }
+        InlineComment {
+            path: path.into(),
+            line,
+            side: Side::Right,
+            body: "b".into(),
+        }
     }
     fn out(event: Event, summary: &str, comments: Vec<InlineComment>) -> ReviewOutput {
-        ReviewOutput { event, summary: summary.into(), comments, dropped: vec![] }
+        ReviewOutput {
+            event,
+            summary: summary.into(),
+            comments,
+            dropped: vec![],
+        }
     }
     fn thread(path: &str, line: Option<u32>, resolved: bool) -> ThreadInfo {
-        ThreadInfo { path: path.into(), line, is_resolved: resolved, is_outdated: line.is_none(), comments: vec![] }
+        ThreadInfo {
+            path: path.into(),
+            line,
+            is_resolved: resolved,
+            is_outdated: line.is_none(),
+            comments: vec![],
+        }
     }
-    fn run(o: &ReviewOutput, diff: &str, threads: &[ThreadInfo], approve: bool) -> Result<Validated, ReviewError> {
+    fn run(
+        o: &ReviewOutput,
+        diff: &str,
+        threads: &[ThreadInfo],
+        approve: bool,
+    ) -> Result<Validated, ReviewError> {
         let no = |_: &InlineComment| false;
-        validate(o, &ValidationContext { diff_lines: DiffIndex::from_patch(diff), threads, allow_approve: approve, posted_hashes: &no })
+        validate(
+            o,
+            &ValidationContext {
+                diff_lines: DiffIndex::from_patch(diff),
+                threads,
+                allow_approve: approve,
+                posted_hashes: &no,
+            },
+        )
     }
 
     #[test]
     fn missing_summary_fails() {
         assert!(ReviewOutput::parse(r#"{"event":"COMMENT"}"#).is_err());
         assert!(ReviewOutput::parse(r#"{"summary":"s"}"#).is_err());
-        assert!(ReviewOutput::parse(r#"{"event":"COMMENT","summary":"s","comments":[{"path":"a","body":"b"}]}"#).is_err());
-        let ok = ReviewOutput::parse(r#"{"event":"COMMENT","summary":"s","comments":[{"path":"a","line":1,"body":"b"}]}"#).unwrap();
+        assert!(
+            ReviewOutput::parse(
+                r#"{"event":"COMMENT","summary":"s","comments":[{"path":"a","body":"b"}]}"#
+            )
+            .is_err()
+        );
+        let ok = ReviewOutput::parse(
+            r#"{"event":"COMMENT","summary":"s","comments":[{"path":"a","line":1,"body":"b"}]}"#,
+        )
+        .unwrap();
         assert_eq!(ok.comments[0].side, Side::Right);
     }
 
     #[test]
     fn approve_rejected_when_host_disallows() {
         let o = out(Event::Approve, "ok", vec![]);
-        assert!(matches!(run(&o, DIFF, &[], false), Err(ReviewError::ApproveNotAllowed)));
+        assert!(matches!(
+            run(&o, DIFF, &[], false),
+            Err(ReviewError::ApproveNotAllowed)
+        ));
         assert!(run(&o, DIFF, &[], true).is_ok());
     }
 
     #[test]
     fn request_changes_needs_a_comment_or_blocking_summary() {
         let o = out(Event::RequestChanges, "  ", vec![]);
-        assert!(matches!(run(&o, DIFF, &[], true), Err(ReviewError::EmptySummary)));
-        assert!(run(&out(Event::RequestChanges, "blocking: x", vec![]), DIFF, &[], true).is_ok());
-        assert!(run(&out(Event::RequestChanges, "needs a fix", vec![c("src/x.rs", 41)]), DIFF, &[], true).is_ok());
+        assert!(matches!(
+            run(&o, DIFF, &[], true),
+            Err(ReviewError::EmptySummary)
+        ));
+        assert!(
+            run(
+                &out(Event::RequestChanges, "blocking: x", vec![]),
+                DIFF,
+                &[],
+                true
+            )
+            .is_ok()
+        );
+        assert!(
+            run(
+                &out(
+                    Event::RequestChanges,
+                    "needs a fix",
+                    vec![c("src/x.rs", 41)]
+                ),
+                DIFF,
+                &[],
+                true
+            )
+            .is_ok()
+        );
     }
 
     #[test]
@@ -375,7 +459,11 @@ mod tests {
 
     #[test]
     fn comment_outside_diff_moves_to_extra_notes() {
-        let o = out(Event::Comment, "s", vec![c("src/x.rs", 41), c("src/x.rs", 999)]);
+        let o = out(
+            Event::Comment,
+            "s",
+            vec![c("src/x.rs", 41), c("src/x.rs", 999)],
+        );
         let v = run(&o, DIFF, &[], false).unwrap();
         assert_eq!(v.payload_comments.len(), 1);
         assert_eq!(v.extra_notes.len(), 1);
@@ -389,16 +477,35 @@ mod tests {
         let v = run(&o, DIFF, &[thread("src/x.rs", Some(41), true)], false).unwrap();
         assert!(v.payload_comments.is_empty());
         assert_eq!(v.dropped[0].reason, DropReason::Resolved);
-        assert_eq!(serde_json::to_string(&v.dropped[0].reason).unwrap(), "\"resolved\"");
+        assert_eq!(
+            serde_json::to_string(&v.dropped[0].reason).unwrap(),
+            "\"resolved\""
+        );
     }
 
     #[test]
     fn comment_on_open_thread_is_dropped() {
-        let o = out(Event::Comment, "s", vec![c("src/x.rs", 41), c("src/x.rs", 42)]);
-        let v = run(&o, DIFF, &[thread("src/x.rs", Some(41), false), thread("src/x.rs", Some(41), true)], false).unwrap();
+        let o = out(
+            Event::Comment,
+            "s",
+            vec![c("src/x.rs", 41), c("src/x.rs", 42)],
+        );
+        let v = run(
+            &o,
+            DIFF,
+            &[
+                thread("src/x.rs", Some(41), false),
+                thread("src/x.rs", Some(41), true),
+            ],
+            false,
+        )
+        .unwrap();
         assert_eq!(v.dropped.len(), 1);
         assert_eq!(v.dropped[0].reason, DropReason::AlreadyDiscussed);
-        assert_eq!(serde_json::to_string(&v.dropped[0].reason).unwrap(), "\"already discussed\"");
+        assert_eq!(
+            serde_json::to_string(&v.dropped[0].reason).unwrap(),
+            "\"already discussed\""
+        );
         assert_eq!(v.payload_comments.len(), 1);
     }
 
@@ -413,7 +520,16 @@ mod tests {
     fn comment_matching_posted_hash_is_dropped() {
         let o = out(Event::Comment, "s", vec![c("src/x.rs", 41)]);
         let yes = |_: &InlineComment| true;
-        let v = validate(&o, &ValidationContext { diff_lines: DiffIndex::from_patch(DIFF), threads: &[], allow_approve: false, posted_hashes: &yes }).unwrap();
+        let v = validate(
+            &o,
+            &ValidationContext {
+                diff_lines: DiffIndex::from_patch(DIFF),
+                threads: &[],
+                allow_approve: false,
+                posted_hashes: &yes,
+            },
+        )
+        .unwrap();
         assert!(v.payload_comments.is_empty());
         assert_eq!(v.dropped[0].reason, DropReason::AlreadyDiscussed);
     }
@@ -424,7 +540,11 @@ mod tests {
         let r = run(&o, DIFF, &[thread("src/x.rs", Some(41), false)], false);
         assert!(matches!(r, Err(ReviewError::EmptySummary)));
         // A non-empty summary still passes after filtering.
-        let o = out(Event::RequestChanges, "blocking: x", vec![c("src/x.rs", 41)]);
+        let o = out(
+            Event::RequestChanges,
+            "blocking: x",
+            vec![c("src/x.rs", 41)],
+        );
         assert!(run(&o, DIFF, &[thread("src/x.rs", Some(41), false)], false).is_ok());
     }
 
@@ -442,7 +562,10 @@ mod tests {
     #[test]
     fn stage_two_dropped_items_are_kept() {
         let mut o = out(Event::Comment, "s", vec![]);
-        o.dropped.push(Dropped { finding: "f".into(), reason: DropReason::LowConfidence });
+        o.dropped.push(Dropped {
+            finding: "f".into(),
+            reason: DropReason::LowConfidence,
+        });
         assert_eq!(run(&o, DIFF, &[], false).unwrap().dropped.len(), 1);
     }
 

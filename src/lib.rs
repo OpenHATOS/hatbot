@@ -1,11 +1,11 @@
 pub mod cli;
-pub mod target;
 pub mod config;
-pub mod store;
 pub mod github;
+pub mod orchestrate;
+pub mod post;
 pub mod repo;
+pub mod review;
 pub mod run_dir;
 pub mod stage;
-pub mod review;
-pub mod post;
-pub mod orchestrate;
+pub mod store;
+pub mod target;

@@ -1,6 +1,6 @@
 use hatbot::github::GithubClient;
 use hatbot::post::{PostError, PostOutcome, RunRecord, publish};
-use hatbot::review::{Dropped, DropReason, Event, InlineComment, Side, Validated, build_payload};
+use hatbot::review::{DropReason, Dropped, Event, InlineComment, Side, Validated, build_payload};
 use hatbot::store::{NewRun, RunStatus, Store};
 use hatbot::target::Target;
 use serde_json::json;
@@ -50,7 +50,14 @@ fn setup() -> (Store, RunRecord) {
             run_dir: "/tmp/r".into(),
         })
         .unwrap();
-    (store, RunRecord { id, host: "github.com".into(), head_sha: HEAD.into() })
+    (
+        store,
+        RunRecord {
+            id,
+            host: "github.com".into(),
+            head_sha: HEAD.into(),
+        },
+    )
 }
 
 async fn mock_head(server: &MockServer, sha: &str) {
@@ -90,10 +97,13 @@ async fn mock_reviews(server: &MockServer, reviews: Vec<serde_json::Value>) {
 async fn mock_post(server: &MockServer, expect: u64) {
     Mock::given(method("POST"))
         .and(path("/repos/acme/app/pulls/7/reviews"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(review(500, BOT_ID, "Bot", "COMMENTED", HEAD)),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_json(review(
+            500,
+            BOT_ID,
+            "Bot",
+            "COMMENTED",
+            HEAD,
+        )))
         .expect(expect)
         .mount(server)
         .await;
@@ -128,7 +138,9 @@ async fn stale_head_posts_nothing() {
     mock_post(&server, 0).await;
     let (store, run) = setup();
     let out = go(&server, &store, &run, false, false).await.unwrap();
-    assert!(matches!(out, PostOutcome::Stale { ref old, ref new } if old == HEAD && new == "newer"));
+    assert!(
+        matches!(out, PostOutcome::Stale { ref old, ref new } if old == HEAD && new == "newer")
+    );
 }
 
 #[tokio::test]
@@ -151,7 +163,9 @@ async fn store_record_of_reviewed_head_skips() {
     mock_reviews(&server, vec![]).await;
     mock_post(&server, 0).await;
     let (store, run) = setup();
-    store.set_run_status(run.id, RunStatus::Posted, None).unwrap();
+    store
+        .set_run_status(run.id, RunStatus::Posted, None)
+        .unwrap();
     let out = go(&server, &store, &run, false, false).await.unwrap();
     assert!(matches!(out, PostOutcome::SkippedDuplicate { .. }));
 }
@@ -246,7 +260,9 @@ async fn posted_comment_hashes_are_recorded() {
     assert_eq!(hash.len(), 64);
     assert!(store.posted_comment_exists(&key, &hash).unwrap());
     assert_eq!(
-        store.find_reviewed_head("github.com", "acme", "app", 7, HEAD).unwrap(),
+        store
+            .find_reviewed_head("github.com", "acme", "app", 7, HEAD)
+            .unwrap(),
         Some(run.id)
     );
 }
@@ -264,7 +280,12 @@ async fn failed_post_records_nothing() {
         .await;
     let (store, run) = setup();
     assert!(go(&server, &store, &run, false, false).await.is_err());
-    assert_eq!(store.find_reviewed_head("github.com", "acme", "app", 7, HEAD).unwrap(), None);
+    assert_eq!(
+        store
+            .find_reviewed_head("github.com", "acme", "app", 7, HEAD)
+            .unwrap(),
+        None
+    );
 }
 
 #[tokio::test]
@@ -291,8 +312,16 @@ async fn missing_app_slug_is_an_error_naming_the_field() {
     mock_post(&server, 0).await;
     let (store, run) = setup();
     let err = publish(
-        &client(&server), &store, &target(), &run, validated(),
-        Event::Comment, "s", None, false, false,
+        &client(&server),
+        &store,
+        &target(),
+        &run,
+        validated(),
+        Event::Comment,
+        "s",
+        None,
+        false,
+        false,
     )
     .await
     .unwrap_err();
@@ -304,7 +333,10 @@ async fn missing_app_slug_is_an_error_naming_the_field() {
 fn payload_serialises_event_and_comment_shape() {
     let mut v = validated();
     v.extra_notes = vec!["note one".into()];
-    v.dropped = vec![Dropped { finding: "SECRET DROPPED TEXT".into(), reason: DropReason::LowConfidence }];
+    v.dropped = vec![Dropped {
+        finding: "SECRET DROPPED TEXT".into(),
+        reason: DropReason::LowConfidence,
+    }];
     let p = build_payload(&v, Event::RequestChanges, HEAD, "Summary here");
     let j = serde_json::to_value(&p).unwrap();
     assert_eq!(j["event"], "REQUEST_CHANGES");
@@ -349,8 +381,16 @@ async fn missing_slug_marks_run_failed() {
     mock_head(&server, HEAD).await;
     let (store, run) = setup();
     let r = publish(
-        &client(&server), &store, &target(), &run, validated(),
-        Event::Comment, "s", None, false, false,
+        &client(&server),
+        &store,
+        &target(),
+        &run,
+        validated(),
+        Event::Comment,
+        "s",
+        None,
+        false,
+        false,
     )
     .await;
     assert!(matches!(r, Err(PostError::MissingAppSlug)));
@@ -371,9 +411,13 @@ async fn posted_body_carries_head_event_and_comment_shape() {
             "body": "Looks fine",
             "comments": [{"path": "src/a.rs", "line": 3, "side": "RIGHT", "body": "use a loop"}]
         })))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(review(500, BOT_ID, "Bot", "COMMENTED", HEAD)),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_json(review(
+            500,
+            BOT_ID,
+            "Bot",
+            "COMMENTED",
+            HEAD,
+        )))
         .expect(1)
         .mount(&server)
         .await;
@@ -424,7 +468,11 @@ async fn store_error_after_a_2xx_post_warns_but_does_not_fail_the_run() {
             run_dir: "/tmp/r".into(),
         })
         .unwrap();
-    let run = RunRecord { id, host: "github.com".into(), head_sha: HEAD.into() };
+    let run = RunRecord {
+        id,
+        host: "github.com".into(),
+        head_sha: HEAD.into(),
+    };
     // Make the bookkeeping insert fail after GitHub accepted the review.
     rusqlite::Connection::open(&db)
         .unwrap()
