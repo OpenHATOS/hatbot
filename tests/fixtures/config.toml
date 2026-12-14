@@ -1,0 +1,21 @@
+default_host = "github"
+finder_model = "sonnet"
+reviewer_model = "opus"
+keep_worktrees = true
+
+[hosts.github]
+api_base_url = "https://api.github.com"
+web_base_url = "https://github.com"
+app_id = 12345
+private_key_path = "/keys/github.pem"
+app_slug = "gh-app"
+
+[hosts.ghe]
+api_base_url = "https://ghe.example.com"
+web_base_url = "https://ghe.example.com"
+app_id = 678
+private_key_path = "/keys/ghe.pem"
+app_slug = "ghe-app"
+ca_bundle = "/certs/ghe-ca.pem"
+installation_id = 99
+allow_approve = false

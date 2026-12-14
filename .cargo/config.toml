@@ -1,0 +1,4 @@
+# hatbot resolves dependencies from crates.io. This overrides a machine-wide
+# default registry so the repo builds the same way everywhere.
+[registry]
+default = "crates-io"
