@@ -217,3 +217,34 @@ fn worktree_dir_is_0700_and_repo_hooks_do_not_run() {
     let mode = std::fs::metadata(&dest).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o700);
 }
+
+#[cfg(unix)]
+#[test]
+fn symlinks_become_regular_files_in_the_worktree() {
+    let tmp = tempfile::tempdir().unwrap();
+    let remote = tmp.path().join("remote");
+    std::fs::create_dir_all(&remote).unwrap();
+    git(&remote, &["init", "-q"]);
+    git(&remote, &["config", "user.email", "t@example.com"]);
+    git(&remote, &["config", "user.name", "T"]);
+    git(&remote, &["config", "commit.gpgsign", "false"]);
+    std::os::unix::fs::symlink("/etc/passwd", remote.join("link")).unwrap();
+    git(&remote, &["add", "."]);
+    git(&remote, &["commit", "-q", "-m", "init"]);
+    let sha = git(&remote, &["rev-parse", "HEAD"]);
+    git(&remote, &["update-ref", "refs/pull/7/head", &sha]);
+    let cache = RepoCache::new(tmp.path().join("cache"));
+    fetch(&cache, &remote, None);
+    let bare = cache.bare_path("h.example", "o", "r");
+    let dest = tmp.path().join("run").join("worktree");
+    RepoCache::add_worktree(&bare, &sha, &dest).unwrap();
+    let meta = std::fs::symlink_metadata(dest.join("link")).unwrap();
+    assert!(
+        meta.file_type().is_file(),
+        "symlink must be checked out as a regular file"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dest.join("link")).unwrap(),
+        "/etc/passwd"
+    );
+}

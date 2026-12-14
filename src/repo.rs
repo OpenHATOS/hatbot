@@ -124,6 +124,9 @@ impl RepoCache {
             // Repo hooks must not run, and LFS filters must not fetch anything.
             "-c".to_string(),
             "core.hooksPath=/dev/null".into(),
+            // A symlink in the PR must not point a stage at files outside the worktree.
+            "-c".to_string(),
+            "core.symlinks=false".into(),
             "-C".to_string(),
             path_str(bare),
             "worktree".into(),
