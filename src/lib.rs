@@ -2,3 +2,4 @@ pub mod cli;
 pub mod target;
 pub mod config;
 pub mod store;
+pub mod github;
