@@ -1,7 +1,7 @@
 //! Runs one Claude Code stage inside a herdr-core terminal and waits for it.
 //!
 //! Permission split: `allowed_tools` never lists `Write`. The per-stage settings file
-//! grants `Write(<abs path>)` only for each entry in `StageSpec::allowed_writes`, and
+//! grants `Edit(<abs path>)`, which covers the Write tool, only for each entry in `StageSpec::allowed_writes`, and
 //! `--permission-mode dontAsk` denies everything not allowed, so no prompt can block the wait.
 
 use crate::cli::Trust;
@@ -85,16 +85,13 @@ pub fn allowed_tools(kind: StageKind, trust: Trust) -> Vec<&'static str> {
     t
 }
 
-/// Permission rules for reading. Bare `Read`, `Grep` and `Glob` are never granted: each is
-/// scoped to the worktree. The exact run-root input files are granted in the settings file only,
-/// so their paths stay out of argv.
+/// Permission rules for reading. Claude Code applies only `Read(path)` rules to file reads,
+/// and they cover Grep and Glob too; `Grep(...)` and `Glob(...)` rules are ignored. Bare `Read`
+/// is never granted: reads are scoped to the worktree. The exact run-root input files are
+/// granted in the settings file only, so their paths stay out of argv.
 pub fn read_rules(spec: &StageSpec) -> Vec<String> {
-    let mut rules = Vec::new();
     // A leading `//` makes the rule an absolute filesystem path.
-    for tool in ["Read", "Grep", "Glob"] {
-        rules.push(format!("{tool}(/{}/**)", spec.cwd.display()));
-    }
-    rules
+    vec![format!("Read(/{}/**)", spec.cwd.display())]
 }
 
 /// Rules passed to `--allowed-tools`: scoped reads, plus `Bash` where the stage has it.
@@ -107,9 +104,10 @@ pub fn allowed_rules(spec: &StageSpec) -> Vec<String> {
 }
 
 pub fn deny_rules(spec: &StageSpec) -> Vec<String> {
+    // `Read(path)` denies Grep and Glob as well.
     spec.deny_read
         .iter()
-        .flat_map(|p| ["Read", "Grep", "Glob"].map(|t| format!("{t}(/{p})")))
+        .map(|p| format!("Read(/{p})"))
         .collect()
 }
 
@@ -162,7 +160,8 @@ fn write_settings(spec: &StageSpec) -> Result<PathBuf, StageError> {
     allow.extend(
         spec.allowed_writes
             .iter()
-            .map(|p| format!("Write(/{})", p.display())),
+            // Claude Code ignores `Write(path)`; `Edit(path)` covers the Write tool.
+            .map(|p| format!("Edit(/{})", p.display())),
     );
     let json = serde_json::json!({
         "disableAllHooks": true,
