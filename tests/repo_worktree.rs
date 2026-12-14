@@ -160,3 +160,39 @@ fn error_redacts_token_and_header() {
         assert!(!s.contains(b64), "{s}");
     }
 }
+
+#[test]
+fn token_never_appears_in_argv() {
+    use hatbot::repo::RepoError;
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = RepoCache::new(tmp.path().join("cache"));
+    let token = "ghs_argvtoken42";
+    let url = tmp.path().join("missing").display().to_string();
+    let err = cache
+        .fetch_pr("h", "o", "r", 7, &url, Some(("x-access-token", token)))
+        .unwrap_err();
+    let RepoError::Git { args, .. } = err else {
+        panic!("expected Git error")
+    };
+    let b64 = basic_auth_header("x-access-token", token);
+    let b64 = b64.rsplit(' ').next().unwrap().to_string();
+    for a in &args {
+        assert!(!a.contains("http.extraHeader"), "{a}");
+        assert!(!a.contains(token) && !a.contains(&b64), "{a}");
+    }
+}
+
+#[test]
+fn remove_worktree_prunes_when_directory_already_gone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (remote, sha) = make_remote(tmp.path());
+    let cache = RepoCache::new(tmp.path().join("cache"));
+    fetch(&cache, &remote, None);
+    let bare = cache.bare_path("h.example", "o", "r");
+    let dest = tmp.path().join("wt");
+    RepoCache::add_worktree(&bare, &sha, &dest).unwrap();
+    std::fs::remove_dir_all(&dest).unwrap();
+    RepoCache::remove_worktree(&bare, &dest).unwrap();
+    let list = git(&bare, &["worktree", "list", "--porcelain"]);
+    assert_eq!(list.matches("worktree ").count(), 1, "{list}");
+}

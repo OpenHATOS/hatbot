@@ -78,30 +78,33 @@ impl RepoCache {
                 "-q".into(),
                 path_str(&bare),
             ];
-            run_git(&init, &[])?;
+            run_git(&init, &[], &[])?;
         }
 
         let refspec = format!("+refs/pull/{number}/head:refs/hatbot/pr/{number}");
-        let mut args: Vec<String> = Vec::new();
+        let mut envs: Vec<(String, String)> = Vec::new();
         let mut secrets: Vec<String> = Vec::new();
         if let Some((user, token)) = basic_auth {
+            // Passed via the process environment, not argv, so `ps` cannot see it.
             let header = basic_auth_header(user, token);
-            args.push("-c".into());
-            args.push(format!("http.extraHeader={header}"));
+            envs.push(("GIT_CONFIG_COUNT".into(), "1".into()));
+            envs.push(("GIT_CONFIG_KEY_0".into(), "http.extraHeader".into()));
+            envs.push(("GIT_CONFIG_VALUE_0".into(), header.clone()));
             secrets.push(token.to_string());
             if let Some(b64) = header.rsplit(' ').next() {
                 secrets.push(b64.to_string());
             }
         }
-        args.extend([
-            "-C".into(),
+        let args = vec![
+            "-C".to_string(),
             path_str(&bare),
             "fetch".into(),
             "--no-tags".into(),
+            "--".into(),
             remote_url.to_string(),
             refspec,
-        ]);
-        run_git(&args, &secrets)
+        ];
+        run_git(&args, &secrets, &envs)
     }
 
     /// Create a detached worktree at `sha`. Never creates a branch.
@@ -118,10 +121,11 @@ impl RepoCache {
             "worktree".into(),
             "add".into(),
             "--detach".into(),
+            "--".into(),
             path_str(dest),
             sha.to_string(),
         ];
-        run_git(&args, &[])
+        run_git(&args, &[], &[])
     }
 
     pub fn remove_worktree(bare: &Path, dest: &Path) -> Result<()> {
@@ -131,9 +135,21 @@ impl RepoCache {
             "worktree".into(),
             "remove".into(),
             "--force".into(),
+            "--".into(),
             path_str(dest),
         ];
-        run_git(&args, &[])
+        match run_git(&args, &[], &[]) {
+            Err(_) if !dest.exists() => {
+                let prune = vec![
+                    "-C".to_string(),
+                    path_str(bare),
+                    "worktree".into(),
+                    "prune".into(),
+                ];
+                run_git(&prune, &[], &[])
+            }
+            other => other,
+        }
     }
 }
 
@@ -149,9 +165,10 @@ fn redact(text: &str, secrets: &[String]) -> String {
     out
 }
 
-fn run_git(args: &[String], secrets: &[String]) -> Result<()> {
+fn run_git(args: &[String], secrets: &[String], envs: &[(String, String)]) -> Result<()> {
     let output = Command::new("git")
         .args(args)
+        .envs(envs.iter().map(|(k, v)| (k, v)))
         .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .map_err(|source| RepoError::Io {
