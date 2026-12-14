@@ -270,7 +270,7 @@ pub async fn run_review_in(
         validated,
         out.event,
         &out.summary,
-        profile.app_slug.as_deref(),
+        Some(profile.app_slug.as_str()),
         args.dry_run,
         args.force,
     )
@@ -355,10 +355,10 @@ async fn prepare_and_review(
     }
     let reviews = gh("fetch reviews", client.reviews(target).await)?;
     let threads = gh("fetch review threads", client.review_threads(target).await)?;
-    let bot_user_id = match profile.app_slug.as_deref() {
-        Some(slug) => gh("look up bot user", client.bot_user_id(slug).await)?,
-        None => 0,
-    };
+    let bot_user_id = gh(
+        "look up bot user",
+        client.bot_user_id(&profile.app_slug).await,
+    )?;
 
     // Already reviewed this head: stop before spending any stage time.
     // (A dry run still wants the payload, so it never short-circuits.)

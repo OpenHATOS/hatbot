@@ -43,8 +43,8 @@ pub struct HostProfile {
     pub ca_bundle: Option<PathBuf>,
     pub installation_id: Option<u64>,
     pub allow_approve: bool,
-    /// Slug of the GitHub App; its bot user is `<slug>[bot]`. Required to post.
-    pub app_slug: Option<String>,
+    /// Slug of the GitHub App; its bot user is `<slug>[bot]`. Required for every host.
+    pub app_slug: String,
 }
 
 #[derive(Deserialize)]
@@ -133,6 +133,10 @@ impl Config {
                 .map_err(|e| perr(format!("hosts.{name}.api_base_url: {e}")))?;
             let web_base_url = Url::parse(&h.web_base_url)
                 .map_err(|e| perr(format!("hosts.{name}.web_base_url: {e}")))?;
+            let app_slug = h
+                .app_slug
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| perr(format!("hosts.{name}.app_slug is required")))?;
             hosts.insert(
                 name,
                 HostProfile {
@@ -143,7 +147,7 @@ impl Config {
                     ca_bundle: h.ca_bundle,
                     installation_id: h.installation_id,
                     allow_approve: h.allow_approve,
-                    app_slug: h.app_slug,
+                    app_slug,
                 },
             );
         }
@@ -181,7 +185,7 @@ mod tests {
 
     fn one_host(api: &str) -> String {
         format!(
-            "[hosts.h]\napi_base_url = \"{api}\"\nweb_base_url = \"https://ghe.example.com\"\napp_id = 1\nprivate_key_path = \"/k.pem\"\n"
+            "[hosts.h]\napi_base_url = \"{api}\"\nweb_base_url = \"https://ghe.example.com\"\napp_id = 1\nprivate_key_path = \"/k.pem\"\napp_slug = \"my-app\"\n"
         )
     }
 
@@ -318,11 +322,13 @@ mod tests {
     }
 
     #[test]
-    fn app_slug_is_optional_on_load() {
+    fn app_slug_is_required_on_load() {
+        let src = one_host("https://api.github.com").replace("app_slug = \"my-app\"\n", "");
+        let err = Config::parse(&src, Path::new("t.toml")).unwrap_err();
+        assert!(err.to_string().contains("hosts.h.app_slug is required"), "{err}");
+        let blank = one_host("https://api.github.com").replace("my-app", " ");
+        assert!(Config::parse(&blank, Path::new("t.toml")).is_err());
         let cfg = Config::parse(&one_host("https://api.github.com"), Path::new("t.toml")).unwrap();
-        assert_eq!(cfg.hosts["h"].app_slug, None);
-        let src = format!("{}app_slug = \"my-app\"\n", one_host("https://api.github.com"));
-        let cfg = Config::parse(&src, Path::new("t.toml")).unwrap();
-        assert_eq!(cfg.hosts["h"].app_slug.as_deref(), Some("my-app"));
+        assert_eq!(cfg.hosts["h"].app_slug, "my-app");
     }
 }
